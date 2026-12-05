@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+- **Django 6.0.0 to 6.0.7 and 6.1.0 can no longer be installed with this package.** They are affected by this year's Django security advisories, fixed in 6.0.8 and 6.1.1. Django 5.2.17 and later 5.2 releases are still supported.
+
 ## [0.8.2] - 2026-11-25
 ### Security
 - **The staff API now checks each token's abilities and owner.** Staff routes need a token with the `agent` ability (or `*`), and deleting a ticket needs `admin` (or `*`); abilities are not hierarchical, as in escalated-laravel. The token's owner must still be an agent or admin, and an admin for admin routes. Before, any valid token could use every staff route, including delete.

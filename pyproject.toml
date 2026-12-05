@@ -13,7 +13,9 @@ authors = [{name = "Escalated Dev", email = "hello@escalated.dev"}]
 dependencies = [
     # 5.2.17 is the oldest supported Django clear of the 2026 advisories;
     # 4.2, 5.0 and 5.1 are past end of life and get no security fixes.
-    "django>=5.2.17",
+    # The 6.0 and 6.1 releases those advisories affect (6.0.0 to 6.0.7 and
+    # 6.1.0) are excluded; 6.0.8 and 6.1.1 carry the fixes.
+    "django>=5.2.17,!=6.0.0,!=6.0.1,!=6.0.2,!=6.0.3,!=6.0.4,!=6.0.5,!=6.0.6,!=6.0.7,!=6.1.0",
     "inertia-django>=1.0",
     "requests>=2.33.0",
     # EncryptedJSONField (ImportJob.credentials) encrypts with Fernet. 50.0.0
