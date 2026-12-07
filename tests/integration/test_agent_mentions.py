@@ -90,7 +90,8 @@ def test_the_mention_picker_lists_agents_by_name_or_email(client, admin_user, ag
     response = client.get(url, {"q": "bob"}, **JSON)
     assert response.status_code == 200
     assert response.json() == [{"id": bob.pk, "name": "Bob Smith", "email": "bob@example.com"}]
-    assert client.get(url, {"q": "carl"}, **JSON).json() == []
+    # No agent, admin or Faker-generated name contains "zq".
+    assert client.get(url, {"q": "zq"}, **JSON).json() == []
     assert client.get(url, {"q": ""}, **JSON).json() == []
 
 
