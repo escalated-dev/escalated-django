@@ -19,6 +19,7 @@ from escalated import scheduler
 from escalated.access import feature_enabled, feature_required
 from escalated.event_names import canonical_events
 from escalated.kb_guards import require_kb_enabled
+from escalated.mail.threading import get_inbound_secret
 from escalated.models import (
     AgentCapacity,
     AgentSkill,
@@ -88,7 +89,7 @@ from escalated.serializers import (
     ticket_detail,
 )
 from escalated.services.ticket_service import TicketService
-from escalated.support import secret_mask
+from escalated.support import inbound_email_settings, secret_mask
 from escalated.user_keys import user_pk
 from escalated.widget_embed import WidgetOrigins
 
@@ -1185,16 +1186,45 @@ def settings_index(request):
         if key in settings_dict:
             settings_dict[key] = secret_mask.mask(settings_dict[key])
 
+    # Reply-by-email options: the value in effect (a saved setting, else
+    # config), typed for the page's switches, lists and selects.
+    settings_dict.update(_reply_by_email_settings())
+
+    supported = list(SUPPORTED_SETTINGS)
+    agent_replies_notice = None
+    if not get_inbound_secret():
+        # Agent reply addresses are signed with the inbound secret; with none
+        # set they cannot be issued, so the switches would do nothing.
+        supported = [key for key in supported if key not in inbound_email_settings.AGENT_REPLY_KEYS]
+        agent_replies_notice = _(
+            'Agent replies by email need a signing secret. Set ESCALATED["EMAIL_INBOUND_SECRET"] in the '
+            "Django settings to turn them on here."
+        )
+
     return render_page(
         request,
         "Escalated/Admin/Settings",
         props={
             "settings": settings_dict,
             "errors": request.session.pop(SETTINGS_ERRORS_SESSION_KEY, {}),
-            "supported_settings": SUPPORTED_SETTINGS,
+            "supported_settings": supported,
+            "agent_replies_notice": agent_replies_notice,
             "scheduler": scheduler.page_prop(),
         },
     )
+
+
+def _reply_by_email_settings():
+    return {
+        "agent_replies_enabled": inbound_email_settings.agent_replies_enabled(),
+        "agent_replies_require_authentication": inbound_email_settings.agent_replies_require_authentication(),
+        "agent_replies_allowed_domains": ", ".join(inbound_email_settings.agent_replies_allowed_domains()),
+        "agent_replies_notify_on_rejection": inbound_email_settings.agent_replies_notify_on_rejection(),
+        "agent_replies_trusted_authserv_ids": ", ".join(inbound_email_settings.trusted_authserv_ids()),
+        "reopen_on_requester_reply": inbound_email_settings.reopen_on_reply("requester"),
+        "reopen_on_agent_reply": inbound_email_settings.reopen_on_reply("agent"),
+        "strip_quoted_requester_replies": inbound_email_settings.strip_quoted_requester_replies(),
+    }
 
 
 _SETTINGS_BOOL_DEFAULTS = {
@@ -1266,6 +1296,10 @@ SUPPORTED_SETTINGS = [
     "widget_departments",
     "widget_allowed_origins",
     "chat_enabled",
+    # Reply by email (docs/agent-email-replies.md). The agent_replies_* keys
+    # are left out while no inbound secret is set.
+    *inbound_email_settings.AGENT_REPLY_KEYS,
+    *inbound_email_settings.REPLY_HANDLING_KEYS,
 ]
 
 # Checkboxes of the original form-encoded page: an unticked box is absent from
@@ -1339,6 +1373,54 @@ def _clean_widget_settings(data):
     return values, errors
 
 
+_DOMAIN_RE = re_module.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$")
+_AUTHSERV_ID_RE = re_module.compile(r"^[a-z0-9](?:[a-z0-9._-]{0,251}[a-z0-9])?$")
+_REPLY_BY_EMAIL_BOOL_KEYS = (
+    "agent_replies_enabled",
+    "agent_replies_require_authentication",
+    "agent_replies_notify_on_rejection",
+    "strip_quoted_requester_replies",
+)
+
+
+def _clean_reply_by_email_settings(data):
+    """``(values, errors)`` for the reply-by-email fields present in ``data``, as stored text."""
+    values, errors = {}, {}
+
+    for key in _REPLY_BY_EMAIL_BOOL_KEYS:
+        raw = data.get(key)
+        if raw is not None:
+            values[key] = "1" if _truthy(raw) else "0"
+
+    for key, pattern, message in (
+        ("agent_replies_allowed_domains", _DOMAIN_RE, _('"%(name)s" is not a domain name.')),
+        ("agent_replies_trusted_authserv_ids", _AUTHSERV_ID_RE, _('"%(name)s" is not a mail server name.')),
+    ):
+        raw = data.get(key)
+        if raw is None:
+            continue
+        if not isinstance(raw, str) or len(raw) > 2000:
+            errors[key] = _("Enter names separated by commas, at most 2000 characters.")
+            continue
+        names = inbound_email_settings.parse_domains(raw)
+        invalid = [name for name in names if not pattern.match(name)]
+        if invalid:
+            errors[key] = message % {"name": invalid[0]}
+        else:
+            values[key] = ", ".join(names)
+
+    for key in ("reopen_on_requester_reply", "reopen_on_agent_reply"):
+        raw = data.get(key)
+        if raw is None:
+            continue
+        if raw in inbound_email_settings.REOPEN_MODES:
+            values[key] = raw
+        else:
+            errors[key] = _("Choose always, resolved_only or never.")
+
+    return values, errors
+
+
 @login_required
 def settings_update(request):
     """Update Escalated settings from the Settings page (JSON from Inertia, or a form post)."""
@@ -1354,11 +1436,13 @@ def settings_update(request):
 
     # Validate before saving anything, so a rejected save changes nothing.
     widget_values, errors = _clean_widget_settings(data)
+    reply_values, reply_errors = _clean_reply_by_email_settings(data)
+    errors.update(reply_errors)
     if errors:
         request.session[SETTINGS_ERRORS_SESSION_KEY] = errors
         return redirect("escalated:admin_settings")
 
-    for key, value in widget_values.items():
+    for key, value in {**widget_values, **reply_values}.items():
         EscalatedSetting.set(key, value)
 
     for key in _FORM_CHECKBOX_KEYS:
