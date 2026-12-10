@@ -112,6 +112,30 @@ DEFAULTS = {
     "IMAP_USERNAME": None,
     "IMAP_PASSWORD": None,
     "IMAP_MAILBOX": "INBOX",
+    # Agent reply by email (docs/agent-email-replies.md). Staff answer a
+    # ticket by replying to its notification; off by default. Needs
+    # EMAIL_INBOUND_SECRET. Each key is also an admin setting on the Settings
+    # page, and a saved value there wins over this. Keys left out keep these
+    # defaults.
+    "AGENT_REPLIES": {
+        "ENABLED": env_bool("ESCALATED_AGENT_EMAIL_REPLIES", False),
+        "REQUIRE_AUTHENTICATION": True,
+        # Sender domains allowed to post, e.g. ["example.com"]. Empty: any.
+        "ALLOWED_DOMAINS": [],
+        "NOTIFY_ON_REJECTION": True,
+        # Authentication-Results authserv-ids written by your own receiving
+        # mail server. Empty: no header is trusted (SES verdicts need none).
+        "TRUSTED_AUTHSERV_IDS": os.environ.get("ESCALATED_AGENT_EMAIL_REPLIES_TRUSTED_AUTHSERV_IDS", ""),
+    },
+    # What an emailed reply does to a resolved or closed ticket: "always"
+    # (reopen resolved and closed), "resolved_only" or "never".
+    "REOPEN_ON_REPLY": {
+        "REQUESTER": os.environ.get("ESCALATED_REOPEN_ON_REQUESTER_REPLY") or "always",
+        "AGENT": os.environ.get("ESCALATED_REOPEN_ON_AGENT_REPLY") or "never",
+    },
+    # Cut quoted history from a requester's emailed reply. An agent's emailed
+    # reply is always cut.
+    "STRIP_QUOTED_REQUESTER_REPLIES": False,
     # REST API settings
     "API_ENABLED": False,
     "API_RATE_LIMIT": 60,
@@ -239,6 +263,8 @@ def get_setting(name):
         return {**DEFAULTS["GUEST_RATE_LIMIT"], **value}
     if name == "GUEST_ACCESS" and isinstance(value, dict):
         return {**DEFAULTS["GUEST_ACCESS"], **value}
+    if name in ("AGENT_REPLIES", "REOPEN_ON_REPLY") and isinstance(value, dict):
+        return {**DEFAULTS[name], **value}
 
     return value
 

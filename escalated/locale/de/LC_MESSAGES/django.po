@@ -434,3 +434,48 @@ msgstr "Vielen Dank dass Sie uns kontaktiert haben. Wir hoffen wir konnten Ihnen
 # --- Escalated Support (app verbose name) ---
 msgid "Escalated Support"
 msgstr "Eskalierter Support"
+
+# --- Agent reply by email (docs/agent-email-replies.md) ---
+msgid "Rejected"
+msgstr "Abgelehnt"
+
+msgid "Ignored"
+msgstr "Ignoriert"
+
+msgid "Reply above this line"
+msgstr "Oberhalb dieser Zeile antworten"
+
+msgid "Reply to this email to answer the customer, or start with #note for an internal note."
+msgstr "Antworten Sie auf diese E-Mail, um dem Kunden zu antworten, oder beginnen Sie mit #note für eine interne Notiz."
+
+#, python-format
+msgid "Your reply to %(reference)s did not post"
+msgstr "Ihre Antwort auf %(reference)s wurde nicht veröffentlicht"
+
+#, python-format
+msgid "Your emailed reply to ticket %(reference)s did not post: %(reason)s"
+msgstr "Ihre E-Mail-Antwort auf Ticket %(reference)s wurde nicht veröffentlicht: %(reason)s"
+
+msgid "Open the ticket to reply there instead."
+msgstr "Öffnen Sie das Ticket, um dort zu antworten."
+
+msgid "it was sent from an address that does not match your account."
+msgstr "sie wurde von einer Adresse gesendet, die nicht zu Ihrem Konto passt."
+
+msgid "your mail server did not prove the message came from your domain (DMARC, or SPF and DKIM, did not pass)."
+msgstr "Ihr Mailserver hat nicht nachgewiesen, dass die Nachricht von Ihrer Domain stammt (DMARC bzw. SPF und DKIM nicht bestanden)."
+
+msgid "sender checks for replies by email are not set up yet. An administrator needs to finish the setup under Settings > Replies by Email."
+msgstr "die Absenderprüfung für Antworten per E-Mail ist noch nicht eingerichtet. Ein Administrator muss sie unter Einstellungen > Antworten per E-Mail abschließen."
+
+msgid "replies by email are not accepted from your email domain."
+msgstr "Antworten per E-Mail werden von Ihrer Domain nicht angenommen."
+
+msgid "you no longer have access to this ticket."
+msgstr "Sie haben keinen Zugriff mehr auf dieses Ticket."
+
+msgid "the ticket no longer exists."
+msgstr "das Ticket existiert nicht mehr."
+
+msgid "no new text was found above the quoted message."
+msgstr "über der zitierten Nachricht wurde kein neuer Text gefunden."
