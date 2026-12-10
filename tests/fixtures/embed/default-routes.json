@@ -222,6 +222,47 @@
   "kwargs": {}
  },
  {
+  "path": "support/agent/ai-assistants/",
+  "name": "escalated:agent_mcp_index",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.mcp.connect_index"
+  ],
+  "group": "agent",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/agent/ai-assistants/tokens/",
+  "name": "escalated:agent_mcp_tokens_store",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.mcp.connect_tokens_store"
+  ],
+  "group": "agent",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/agent/ai-assistants/tokens/<int:token_id>/",
+  "name": "escalated:agent_mcp_tokens_destroy",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.mcp.connect_tokens_destroy"
+  ],
+  "group": "agent",
+  "accepts": [
+   "DELETE"
+  ],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
   "path": "support/agent/notifications/read-all/",
   "name": "escalated:agent_notifications_read_all",
   "layers": [
@@ -2560,6 +2601,32 @@
   "kwargs": {}
  },
  {
+  "path": "support/admin/settings/mcp/",
+  "name": "escalated:admin_settings_mcp",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.mcp.admin_settings"
+  ],
+  "group": "admin",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/admin/settings/mcp/",
+  "name": "escalated:admin_settings_mcp_update",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.mcp.admin_settings"
+  ],
+  "group": "admin",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
   "path": "support/admin/settings/sso/",
   "name": "escalated:admin_settings_sso",
   "layers": [
@@ -3982,6 +4049,18 @@
   "layers": [
    "escalated/access.py:wrapped",
    "escalated.views.sso.jwt_callback"
+  ],
+  "group": null,
+  "accepts": [],
+  "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
+  "path": "support/api/v1/mcp",
+  "name": "escalated:api_mcp",
+  "layers": [
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.mcp.endpoint"
   ],
   "group": null,
   "accepts": [],

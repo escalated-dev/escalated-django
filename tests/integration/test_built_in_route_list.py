@@ -54,6 +54,9 @@ def frontend_names():
 def concrete(uri, ticket):
     """A real path for a uri template: placeholders filled with plausible values."""
     path = "/" + uri
+    # {token} is a guest token string, except on the MCP connect page, where it
+    # is an API token id (named {token} as in escalated-laravel).
+    path = path.replace("ai-assistants/tokens/{token}", "ai-assistants/tokens/1")
     for name, value in {
         "ticket": ticket.reference,
         "jobId": str(uuid.uuid4()),

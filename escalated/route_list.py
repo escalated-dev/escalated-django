@@ -95,6 +95,10 @@ ROUTES = {
     "escalated.agent.notifications.index": r("agent_notifications"),
     "escalated.agent.notifications.read-all": r("agent_notifications_read_all", POST),
     "escalated.agent.notifications.read": r("agent_notification_read", POST, notification_id="notification"),
+    # Connect an AI assistant (docs/mcp.md); these answer 404 while MCP is off.
+    "escalated.agent.mcp.index": r("agent_mcp_index"),
+    "escalated.agent.mcp.tokens.store": r("agent_mcp_tokens_store", POST),
+    "escalated.agent.mcp.tokens.destroy": r("agent_mcp_tokens_destroy", DELETE, token_id="token"),
     # Admin -- tickets
     "escalated.admin.tickets.index": r("admin_tickets_index"),
     "escalated.admin.tickets.bulk": r("admin_tickets_bulk", POST),
@@ -295,6 +299,10 @@ ROUTES = {
     "escalated.admin.settings.email.update": r("admin_settings_email_update", POST),
     "escalated.admin.settings.sso": r("admin_settings_sso"),
     "escalated.admin.settings.sso.update": r("admin_settings_sso", POST),
+    # MCP server (docs/mcp.md)
+    "escalated.admin.settings.mcp": r("admin_settings_mcp"),
+    "escalated.admin.settings.mcp.update": r("admin_settings_mcp_update", POST),
+    "escalated.api.mcp": r("api_mcp", POST),
     # Two-factor (ADR 2026-10-29); these answer 404 while two-factor is off.
     "escalated.admin.two-factor.index": r("admin_settings_two_factor"),
     "escalated.admin.two-factor.setup": r("admin_two_factor_setup", POST),

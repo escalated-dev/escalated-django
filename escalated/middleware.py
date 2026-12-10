@@ -144,6 +144,8 @@ class EscalatedInertiaShareMiddleware:
                 data["permissions"] = shared_permissions(request.user, data["is_agent"] or data["is_admin"])
                 if data["is_agent"] or data["is_admin"]:
                     data.update(_agent_panel_shared(request.user))
+                if data["is_agent"]:
+                    data.update(_mcp_shared())
 
             try:
                 data["guest_tickets_enabled"] = EscalatedSetting.guest_tickets_enabled()
@@ -181,6 +183,20 @@ class EscalatedInertiaShareMiddleware:
             pass
 
         return None
+
+
+def _mcp_shared():
+    """``mcp_connect_url``: the agent's "Connect an AI assistant" page, while an admin has MCP on (docs/mcp.md)."""
+    from django.urls import NoReverseMatch, reverse
+
+    from escalated.mcp import settings as mcp_settings
+
+    try:
+        if mcp_settings.enabled():
+            return {"mcp_connect_url": reverse("escalated:agent_mcp_index")}
+    except NoReverseMatch:
+        pass
+    return {}
 
 
 def _agent_panel_shared(user):

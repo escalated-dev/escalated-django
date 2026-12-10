@@ -1181,6 +1181,10 @@ class ApiToken(models.Model):
     name = models.CharField(max_length=255)
     token = models.CharField(max_length=64, unique=True, db_index=True)
     abilities = models.JSONField(default=list)
+    # What made the token: null for staff API tokens, "mcp" for the tokens an
+    # agent makes on the "Connect an AI assistant" page, which work only on
+    # the MCP endpoint (docs/mcp.md).
+    kind = models.CharField(max_length=32, null=True, blank=True, db_index=True)
     last_used_at = models.DateTimeField(null=True, blank=True)
     last_used_ip = models.CharField(max_length=45, null=True, blank=True)
     expires_at = models.DateTimeField(null=True, blank=True)
@@ -1209,7 +1213,7 @@ class ApiToken(models.Model):
         return self.expires_at <= timezone.now()
 
     @classmethod
-    def create_token(cls, user, name, abilities=None, expires_at=None):
+    def create_token(cls, user, name, abilities=None, expires_at=None, kind=None):
         """
         Create a new API token for a user.
 
@@ -1230,6 +1234,7 @@ class ApiToken(models.Model):
             token=hashed,
             abilities=abilities,
             expires_at=expires_at,
+            kind=kind,
         )
 
         return {"token": token, "plain_text_token": plain_text}

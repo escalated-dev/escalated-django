@@ -82,6 +82,8 @@ ROUTE_PERMISSIONS: list[tuple[str, list[str]]] = [
     # The agent panel's personal routes (ADR 2026-11-05-agent-panel-data).
     ("agent_status", []),
     ("agent_notification*", []),
+    # Connect an AI assistant: an agent's own MCP tokens (docs/mcp.md).
+    ("agent_mcp_*", []),
     ("agent_ticket_read", VIEW),
     ("agent_ticket_unread", VIEW),
     ("agent_kb_search", ["kb.view"]),

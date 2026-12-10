@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **MCP server: connect an AI assistant.** Agents can connect Claude Code, Claude Desktop, Cursor, VS Code and other MCP clients to work tickets as themselves, at `{API_PREFIX}/mcp` (`escalated:api_mcp`, route name `escalated.api.mcp`; Streamable HTTP, stateless JSON-RPC 2.0, protocol revisions 2025-06-18 and 2025-03-26). Tools: `list_tickets`, `get_ticket`, `search_knowledge_base`, `list_canned_responses`, `add_internal_note`, `update_ticket` and, only when an admin allows it, `reply_to_customer`. Tools respect ticket visibility, department scoping, the ticket permission checks and roles and permissions, and write through `TicketService` like the agent UI; replies and notes made this way carry `metadata.source = "mcp"`. Off by default: until an admin turns it on (Admin > Settings > MCP server: `mcp_enabled`, `mcp_allow_customer_replies` off, `mcp_allow_ticket_updates` on; config fallback `ESCALATED["MCP"]`), the endpoint and the new agent URLs answer 404. It does not need `API_ENABLED`. See docs/mcp.md.
+- **"Connect an AI assistant" agent page** (`GET {prefix}/agent/ai-assistants/`, `escalated.agent.mcp.*`): creates a token (kind `mcp`, ability `agent`, named `MCP: <name>`) shown once, lists the agent's connections with last-used times and revokes them. Its URL is shared to agents as `escalated.mcp_connect_url` while MCP is on. The admin settings page gets a `setting_pages` prop linking to Admin > Settings > MCP server.
+- **`ApiToken.kind`** (migration `0040_api_token_kind`, additive, nullable). `ApiToken.create_token()` takes an optional `kind`.
+
+### Changed
+- Staff API tokens of kind `mcp` are refused (403) everywhere but the MCP endpoint, including attachment downloads. No existing token has that kind.
+
 ### Security
 - **Django 6.0.0 to 6.0.7 and 6.1.0 can no longer be installed with this package.** They are affected by this year's Django security advisories, fixed in 6.0.8 and 6.1.1. Django 5.2.17 and later 5.2 releases are still supported.
 

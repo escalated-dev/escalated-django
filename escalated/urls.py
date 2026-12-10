@@ -21,6 +21,7 @@ from escalated.views import (
     guest,
     import_views,
     inbound,
+    mcp,
     mentions,
     sso,
     two_factor,
@@ -75,6 +76,15 @@ agent_patterns = [
     path("agent/status/", put(agent_panel.status), name="agent_status"),
     path("agent/kb/search/", agent_panel.kb_search, name="agent_kb_search"),
     path("agent/notifications/", agent_panel.notification_index, name="agent_notifications"),
+    # Connect an AI assistant (MCP). Every URL answers 404 until an admin turns
+    # MCP on; see docs/mcp.md.
+    path("agent/ai-assistants/", mcp.connect_index, name="agent_mcp_index"),
+    path("agent/ai-assistants/tokens/", mcp.connect_tokens_store, name="agent_mcp_tokens_store"),
+    path(
+        "agent/ai-assistants/tokens/<int:token_id>/",
+        mcp.connect_tokens_destroy,
+        name="agent_mcp_tokens_destroy",
+    ),
     path("agent/notifications/read-all/", agent_panel.notification_read_all, name="agent_notifications_read_all"),
     path(
         "agent/notifications/<str:notification_id>/read/",
@@ -367,6 +377,9 @@ admin_patterns = [
     ),
     path("admin/settings/email/", admin_settings_pages.settings_email, name="admin_settings_email"),
     path("admin/settings/email/", admin_settings_pages.settings_email, name="admin_settings_email_update"),
+    # MCP server (connect an AI assistant), docs/mcp.md
+    path("admin/settings/mcp/", mcp.admin_settings, name="admin_settings_mcp"),
+    path("admin/settings/mcp/", mcp.admin_settings, name="admin_settings_mcp_update"),
     # Settings - SSO, 2FA
     path("admin/settings/sso/", admin.settings_sso, name="admin_settings_sso"),
     # Two-factor enrolment, for every staff user; 404 while two-factor is off.
@@ -671,6 +684,11 @@ try:
         urlpatterns = list(urlpatterns) + _plugin_urls
 except Exception:
     pass
+
+# The MCP server (docs/mcp.md), at {API_PREFIX}/mcp. Registered whether or
+# not the staff API is on; the view answers 404 until an admin turns MCP on,
+# and checks the agent's token itself.
+urlpatterns += [path(f"{get_setting('API_PREFIX').strip('/')}/mcp", mcp.endpoint, name="api_mcp")]
 
 # Conditionally include API URLs when API is enabled
 if get_setting("API_ENABLED"):

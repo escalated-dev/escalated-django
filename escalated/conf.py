@@ -166,6 +166,26 @@ DEFAULTS = {
     "WIDGET_PREFLIGHT_MAX_AGE": 600,
     # Mount {prefix}/widget/embed.js. Set False when serving the bundle from a CDN.
     "WIDGET_SERVE_SCRIPT": True,
+    # MCP server (docs/mcp.md): an endpoint at {API_PREFIX}/mcp so an agent's
+    # own AI assistant (Claude Code, Claude Desktop, Cursor, VS Code, ...) can
+    # read and work tickets as that agent, with a token the agent creates on
+    # the "Connect an AI assistant" page. It does not need API_ENABLED.
+    #
+    # These are fallbacks: an admin's choice on Admin > Settings > MCP (the
+    # mcp_enabled, mcp_allow_customer_replies and mcp_allow_ticket_updates
+    # settings) wins once saved. While it is off the endpoint and the agent
+    # page answer 404. Keys set here are merged over these defaults.
+    #
+    # ALLOWED_ORIGINS lists extra browser origins (scheme://host[:port])
+    # allowed to call the endpoint. Requests without an Origin header (every
+    # desktop and command-line client) and from this site's own origin are
+    # always allowed.
+    "MCP": {
+        "ENABLED": env_bool("ESCALATED_MCP_ENABLED", False),
+        "ALLOW_CUSTOMER_REPLIES": env_bool("ESCALATED_MCP_ALLOW_CUSTOMER_REPLIES", False),
+        "ALLOW_TICKET_UPDATES": env_bool("ESCALATED_MCP_ALLOW_TICKET_UPDATES", True),
+        "ALLOWED_ORIGINS": [],
+    },
     # Plugin system settings
     "PLUGINS_ENABLED": True,
     "PLUGINS_PATH": None,  # Defaults to <BASE_DIR>/plugins/escalated at runtime
@@ -239,6 +259,8 @@ def get_setting(name):
         return {**DEFAULTS["GUEST_RATE_LIMIT"], **value}
     if name == "GUEST_ACCESS" and isinstance(value, dict):
         return {**DEFAULTS["GUEST_ACCESS"], **value}
+    if name == "MCP" and isinstance(value, dict):
+        return {**DEFAULTS["MCP"], **{str(key).upper(): item for key, item in value.items()}}
 
     return value
 
