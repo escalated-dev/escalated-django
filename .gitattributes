@@ -16,6 +16,9 @@ Dockerfile* text eol=lf
 *.gif binary
 *.ico binary
 
+# Email reply fixtures keep the line endings each mail client sends (CRLF for Gmail and Outlook)
+tests/fixtures/email_replies/*.txt -text
+
 # Vendored from @escalated-dev/escalated (dist/widget/escalated-widget.js)
 escalated/static/escalated/widget/escalated-widget.js linguist-generated=true -diff
 

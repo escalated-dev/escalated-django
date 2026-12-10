@@ -4,6 +4,7 @@ import json
 import logging
 
 from escalated.conf import get_setting
+from escalated.mail import sender_authentication
 from escalated.mail.adapters.base import BaseAdapter
 from escalated.mail.inbound_message import InboundMessage
 
@@ -127,7 +128,30 @@ class MailgunAdapter(BaseAdapter):
             references=request.POST.get("References"),
             headers=headers,
             attachments=attachments,
+            authentication=self.authentication(raw_headers_json),
         )
+
+    @staticmethod
+    def authentication(headers_json) -> dict | None:
+        """
+        Sender authentication from the first Authentication-Results header in
+        ``message-headers``, which Mailgun sends in message order, top first.
+        Only that one is trusted: it is the one the receiving server added,
+        and later ones arrived with the message.
+        """
+        try:
+            parsed = headers_json if isinstance(headers_json, list) else json.loads(headers_json or "[]")
+        except (json.JSONDecodeError, TypeError):
+            parsed = []
+        ordered = [
+            (str(header[0]), str(header[1]))
+            for header in (parsed if isinstance(parsed, list) else [])
+            if isinstance(header, (list, tuple))
+            and len(header) == 2
+            and isinstance(header[0], (str, int, float))
+            and isinstance(header[1], (str, int, float))
+        ]
+        return sender_authentication.from_ordered_headers(ordered)
 
     @staticmethod
     def _parse_from(from_header: str) -> tuple:

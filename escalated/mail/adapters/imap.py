@@ -3,9 +3,11 @@ from __future__ import annotations
 import email
 import imaplib
 import logging
+import re
 from email import policy
 
 from escalated.conf import get_setting
+from escalated.mail import sender_authentication
 from escalated.mail.adapters.base import BaseAdapter
 from escalated.mail.inbound_message import InboundMessage
 
@@ -202,7 +204,22 @@ class IMAPAdapter(BaseAdapter):
             references=str(msg.get("References", "")) or None,
             headers=headers,
             attachments=attachments,
+            authentication=self.authentication(re.split(r"\r?\n\r?\n", raw_email, maxsplit=1)[0]),
         )
+
+    @staticmethod
+    def authentication(raw_headers: str) -> dict | None:
+        """
+        Sender authentication from the topmost Authentication-Results header,
+        the one the mailbox's own server added on delivery. Headers below it
+        arrived with the message and could have been written by the sender.
+        """
+        ordered = []
+        for field in re.split(r"\r?\n(?![ \t])", raw_headers or ""):
+            name, colon, value = field.partition(":")
+            if colon:
+                ordered.append((name, re.sub(r"\r?\n[ \t]+", " ", value).strip()))
+        return sender_authentication.from_ordered_headers(ordered)
 
     @staticmethod
     def _parse_address(header_value: str) -> tuple:
