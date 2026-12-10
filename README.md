@@ -173,7 +173,7 @@ SLA checks, escalation rules, automations, delayed workflow actions and snooze w
 
 - [All features](docs/features.md) · [Getting started](docs/getting-started.md) · [Frontend integration and translations](docs/frontend-integration.md)
 - [Configuration, hosting modes, commands, routes and signals](docs/operations.md)
-- [Agent panel](docs/agent-panel.md) · [Access control](docs/access-control.md) · [Ticket access and routing](docs/ticket-access-and-routing.md)
+- [Agent panel](docs/agent-panel.md) · [AI assist](docs/ai-assist.md) · [Access control](docs/access-control.md) · [Ticket access and routing](docs/ticket-access-and-routing.md)
 - [Embedding the widget](docs/embedding-the-widget.md) · [Embedding the admin](docs/embedding-admin.md) · [Guest access](docs/guest-access.md)
 - [Private attachments](docs/private-attachments.md) · [Plugin SDK](docs/plugin-sdk.md) · [Plugins](docs/plugins.md) · [Newsletters](docs/newsletters.md)
 
