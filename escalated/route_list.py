@@ -95,6 +95,10 @@ ROUTES = {
     "escalated.agent.notifications.index": r("agent_notifications"),
     "escalated.agent.notifications.read-all": r("agent_notifications_read_all", POST),
     "escalated.agent.notifications.read": r("agent_notification_read", POST, notification_id="notification"),
+    # AI assist (docs/ai-assist.md); these answer 404 while it is off.
+    "escalated.agent.tickets.ai.suggest-reply": r("agent_ticket_ai_suggest_reply", POST, **T),
+    "escalated.agent.tickets.ai.summarize": r("agent_ticket_ai_summarize", POST, **T),
+    "escalated.agent.ai.rewrite": r("agent_ai_rewrite", POST),
     # Admin -- tickets
     "escalated.admin.tickets.index": r("admin_tickets_index"),
     "escalated.admin.tickets.bulk": r("admin_tickets_bulk", POST),
@@ -295,6 +299,15 @@ ROUTES = {
     "escalated.admin.settings.email.update": r("admin_settings_email_update", POST),
     "escalated.admin.settings.sso": r("admin_settings_sso"),
     "escalated.admin.settings.sso.update": r("admin_settings_sso", POST),
+    # AI assist (docs/ai-assist.md)
+    "escalated.admin.settings.ai": r("admin_settings_ai"),
+    "escalated.admin.settings.ai.update": r("admin_settings_ai_update", POST),
+    "escalated.admin.settings.ai.usage": r("admin_settings_ai_usage"),
+    "escalated.admin.settings.ai.test": r("admin_settings_ai_test", POST),
+    "escalated.admin.settings.ai.models": r("admin_settings_ai_models", POST),
+    "escalated.admin.settings.ai.connections.store": r("admin_settings_ai_connections_store", POST),
+    "escalated.admin.settings.ai.connections.update": r("admin_settings_ai_connection", PUT, connection_id="id"),
+    "escalated.admin.settings.ai.connections.destroy": r("admin_settings_ai_connection", DELETE, connection_id="id"),
     # Two-factor (ADR 2026-10-29); these answer 404 while two-factor is off.
     "escalated.admin.two-factor.index": r("admin_settings_two_factor"),
     "escalated.admin.two-factor.setup": r("admin_two_factor_setup", POST),

@@ -2796,6 +2796,7 @@ class NewsletterDelivery(models.Model):
 # worker, a shell or a management command could not see them: deleting a
 # ticket there failed on the workflow_logs foreign key, and makemigrations
 # treated them as deleted.
+from escalated.ai_models import AiConnection, AiRequest  # noqa: E402, F401
 from escalated.bridge.plugin_store_record import PluginStoreRecord  # noqa: E402, F401
 from escalated.mention_models import Mention  # noqa: E402, F401
 from escalated.plugin_models import EscalatedPlugin  # noqa: E402, F401

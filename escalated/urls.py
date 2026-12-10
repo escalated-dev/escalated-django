@@ -13,6 +13,7 @@ from escalated.views import (
     advanced_reports,
     agent,
     agent_panel,
+    ai_assist,
     attachments,
     chat,
     cloud_webhook,
@@ -71,6 +72,8 @@ agent_patterns = [
     path("agent/", agent.dashboard, name="agent_dashboard"),
     path("agent/tickets/", agent.ticket_list, name="agent_ticket_list"),
     path("agent/tickets/bulk/", agent.ticket_bulk_action, name="agent_ticket_bulk"),
+    # AI assist rewrite of composer text (docs/ai-assist.md). 404 while off.
+    path("agent/ai/rewrite/", ai_assist.rewrite, name="agent_ai_rewrite"),
     # The agent panel's data (ADR 2026-11-05-agent-panel-data).
     path("agent/status/", put(agent_panel.status), name="agent_status"),
     path("agent/kb/search/", agent_panel.kb_search, name="agent_kb_search"),
@@ -113,6 +116,17 @@ agent_patterns = [
     path("agent/tickets/<esc_ticket:ticket_id>/follow/", agent.ticket_follow, name="agent_ticket_follow"),
     path("agent/tickets/<esc_ticket:ticket_id>/presence/", agent.ticket_presence, name="agent_ticket_presence"),
     path("agent/tickets/<esc_ticket:ticket_id>/<int:reply_id>/pin/", agent.ticket_pin_reply, name="agent_ticket_pin"),
+    # AI assist (docs/ai-assist.md). 404 while off.
+    path(
+        "agent/tickets/<esc_ticket:ticket_id>/ai/suggest-reply/",
+        ai_assist.ticket_suggest_reply,
+        name="agent_ticket_ai_suggest_reply",
+    ),
+    path(
+        "agent/tickets/<esc_ticket:ticket_id>/ai/summarize/",
+        ai_assist.ticket_summarize,
+        name="agent_ticket_ai_summarize",
+    ),
     # Mentions
     path("agent/mentions/", mentions.mention_list, name="agent_mentions"),
     path("agent/mentions/mark-read/", mentions.mention_mark_read, name="agent_mentions_mark_read"),
@@ -367,6 +381,23 @@ admin_patterns = [
     ),
     path("admin/settings/email/", admin_settings_pages.settings_email, name="admin_settings_email"),
     path("admin/settings/email/", admin_settings_pages.settings_email, name="admin_settings_email_update"),
+    # AI assist (docs/ai-assist.md). The page stays reachable while the feature
+    # is off, so an admin can set it up and turn it on.
+    path("admin/settings/ai/", ai_assist.settings_ai, name="admin_settings_ai"),
+    path("admin/settings/ai/", ai_assist.settings_ai, name="admin_settings_ai_update"),
+    path("admin/settings/ai/usage/", ai_assist.settings_ai_usage, name="admin_settings_ai_usage"),
+    path("admin/settings/ai/test/", ai_assist.settings_ai_test, name="admin_settings_ai_test"),
+    path("admin/settings/ai/models/", ai_assist.settings_ai_models, name="admin_settings_ai_models"),
+    path(
+        "admin/settings/ai/connections/",
+        ai_assist.settings_ai_connections,
+        name="admin_settings_ai_connections_store",
+    ),
+    path(
+        "admin/settings/ai/connections/<int:connection_id>/",
+        ai_assist.settings_ai_connection,
+        name="admin_settings_ai_connection",
+    ),
     # Settings - SSO, 2FA
     path("admin/settings/sso/", admin.settings_sso, name="admin_settings_sso"),
     # Two-factor enrolment, for every staff user; 404 while two-factor is off.

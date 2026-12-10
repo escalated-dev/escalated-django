@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **AI assist (off by default).** Agents can draft a reply, summarize a ticket and rewrite their own text with an AI provider the admin connects. Suggest reply puts a draft in the composer and never sends it; Summarize is shown on demand and not saved; Rewrite improves, shortens, changes the tone, proofreads or translates the composer text. Admins add connections under **Settings > AI assist**: an `openai_compatible` driver (OpenAI, OpenRouter, Google Gemini, Mistral, Groq, DeepSeek, xAI, Ollama, LM Studio, Azure and other compatible servers) and a native `anthropic` driver, both on `requests` with no provider SDK. API keys are encrypted, never sent back to the browser, and never sent to a different server without being typed again. Settings (`ai_*`, with `ESCALATED["AI"]` as the fallback) cover the feature switches, the admin's instructions, whether internal notes, the customer's email and knowledge base articles are sent, output tokens, temperature, a per-agent rate limit and whether request text is logged (encrypted). Ticket text is passed as data the model is told not to obey. Every request is logged with tokens and duration; the admin page shows the last 100. New tables `ai_connections` and `ai_requests` (migration `0040_ai_assist`, additive); the agent ticket page gets an `ai` prop that is null while the feature is off, and the new URLs answer 404 until it is on. See `docs/ai-assist.md`.
+
 ### Security
 - **Django 6.0.0 to 6.0.7 and 6.1.0 can no longer be installed with this package.** They are affected by this year's Django security advisories, fixed in 6.0.8 and 6.1.1. Django 5.2.17 and later 5.2 releases are still supported.
 
