@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Agent reply by email, off by default** (`ESCALATED["AGENT_REPLIES"] = {"ENABLED": True}`, `ESCALATED_AGENT_EMAIL_REPLIES`, or Admin > Settings). Staff answer a ticket notification from their own mailbox: each staff copy carries a Reply-To signed for that person (`reply+{ticket}.a{user}.{mac16}@domain`), and a reply to it posts on the ticket as them, or as an internal note when its first line is `#note`. The From address must be the user's own, the user must still be staff with access to the ticket, and sender authentication (DMARC, or aligned SPF and DKIM) must pass: SES receipt verdicts count, and an `Authentication-Results` header counts only from an authserv-id listed in `TRUSTED_AUTHSERV_IDS`. Rejected replies are kept with status `rejected` and the agent is told at their stored address, at most three times an hour. Quoted history is cut from agent replies. docs/agent-email-replies.md has the details.
+- `ESCALATED["REOPEN_ON_REPLY"]` (`REQUESTER`, `AGENT`: `always`, `resolved_only` or `never`) and `ESCALATED["STRIP_QUOTED_REQUESTER_REPLIES"]`, also on the Settings page. The defaults keep today's behaviour: requester replies reopen a resolved or closed ticket, and requester replies are saved whole.
+- The admin Settings page gets these options in `supported_settings` and an `agent_replies_notice` prop, which explains that `EMAIL_INBOUND_SECRET` must be set before agent replies can be turned on.
+
+### Changed
+- Notifications start with a "Reply above this line" marker while agent replies or requester stripping are on, and then no longer say "Please do not reply directly to this email". With both off, outgoing mail is unchanged.
+- `InboundEmail` statuses gain `rejected` and `ignored`. Migration 0040 only updates the field's choices; it runs no SQL.
+
 ### Security
 - **Django 6.0.0 to 6.0.7 and 6.1.0 can no longer be installed with this package.** They are affected by this year's Django security advisories, fixed in 6.0.8 and 6.1.1. Django 5.2.17 and later 5.2 releases are still supported.
 

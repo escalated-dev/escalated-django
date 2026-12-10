@@ -107,9 +107,9 @@ ESCALATED = {
 Inbound mail is matched to a ticket like this:
 
 - **Thread matching**: when `EMAIL_INBOUND_SECRET` is set, outbound mail carries a signed Reply-To (`reply+{id}.{hmac8}@domain`) and only that address links an inbound email to a ticket. Without a secret, the `In-Reply-To` / `References` Message-IDs and the subject reference (e.g. `[ESC-A1B2C3]`) are used instead.
-- **Sender check**: a matched email becomes a reply only when the `From` address is the ticket's requester (the guest email or the requester's email, case-insensitive). It is posted as that requester. Staff identity is never taken from the `From` header, so agents reply in the app.
-- **Anything else** (no match, or a sender who is not the requester) creates a new ticket, so mail is never dropped.
-- **Reopen**: an accepted reply reopens a resolved or closed ticket.
+- **Sender check**: a matched email becomes a reply only when the `From` address is the ticket's requester (the guest email or the requester's email, case-insensitive). It is posted as that requester. Staff identity is never taken from the `From` header. Agents reply in the app, or by email through a Reply-To signed for them when [agent reply by email](agent-email-replies.md) is on.
+- **Anything else** (no match, or a sender who is not the requester) creates a new ticket, so mail is never dropped. Mail to an agent reply address never opens a ticket.
+- **Reopen**: an accepted reply reopens a resolved or closed ticket by default; `REOPEN_ON_REPLY` changes that (see [agent reply by email](agent-email-replies.md#reopening-on-an-emailed-reply)).
 
 Set a secret in production; Message-IDs and ticket references can be guessed.
 
