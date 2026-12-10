@@ -43,6 +43,7 @@ class NotificationService:
                 context={"ticket": ticket},
                 recipient=NotificationService._get_requester_email(ticket),
                 extra_headers=headers,
+                recipient_user=NotificationService._get_requester(ticket),
             )
 
         NotificationService._fire_webhook(
@@ -77,6 +78,7 @@ class NotificationService:
                     context={"ticket": ticket, "reply": reply},
                     recipient=requester_email,
                     extra_headers=headers,
+                    recipient_user=NotificationService._get_requester(ticket),
                 )
 
             # Notify assigned agent if customer replied
@@ -92,6 +94,7 @@ class NotificationService:
                         context={"ticket": ticket, "reply": reply},
                         recipient=agent_email,
                         extra_headers=headers,
+                        recipient_user=ticket.assigned_to,
                     )
 
             # Notify followers (except the author and assignee, already notified)
@@ -139,6 +142,7 @@ class NotificationService:
                     template="escalated/emails/assigned.html",
                     context={"ticket": ticket, "agent": agent},
                     recipient=agent_email,
+                    recipient_user=agent,
                 )
 
         NotificationService._fire_webhook(
@@ -162,6 +166,7 @@ class NotificationService:
                 template="escalated/emails/mention.html",
                 context={"ticket": ticket, "agent": user, "mentioned_by": mentioned_by},
                 recipient=email,
+                recipient_user=user,
             )
 
     @staticmethod
@@ -184,6 +189,7 @@ class NotificationService:
                         "new_status": new_status,
                     },
                     recipient=requester_email,
+                    recipient_user=NotificationService._get_requester(ticket),
                 )
 
             # Notify followers of status changes
@@ -232,6 +238,7 @@ class NotificationService:
                     template="escalated/emails/sla_breach.html",
                     context={"ticket": ticket, "breach_type": breach_type},
                     recipient=agent_email,
+                    recipient_user=ticket.assigned_to,
                 )
 
         NotificationService._fire_webhook(
@@ -256,6 +263,7 @@ class NotificationService:
                     template="escalated/emails/escalated.html",
                     context={"ticket": ticket, "reason": reason},
                     recipient=agent_email,
+                    recipient_user=ticket.assigned_to,
                 )
 
         NotificationService._fire_webhook(
@@ -283,6 +291,7 @@ class NotificationService:
                     template="escalated/emails/resolved.html",
                     context={"ticket": ticket},
                     recipient=requester_email,
+                    recipient_user=NotificationService._get_requester(ticket),
                 )
 
         NotificationService._fire_webhook(
@@ -324,9 +333,18 @@ class NotificationService:
                         template=template,
                         context=context,
                         recipient=follower_email,
+                        recipient_user=follower,
                     )
         except Exception as e:
             logger.error(f"Failed to notify followers for ticket {ticket.reference}: {e}")
+
+    @staticmethod
+    def _get_requester(ticket):
+        """The ticket's requester user, or None (a guest ticket, or a requester that no longer exists)."""
+        try:
+            return ticket.requester if ticket.requester_object_id else None
+        except Exception:
+            return None
 
     @staticmethod
     def _get_requester_email(ticket):
@@ -340,7 +358,7 @@ class NotificationService:
         return None
 
     @staticmethod
-    def _send_email(subject, template, context, recipient, extra_headers=None):
+    def _send_email(subject, template, context, recipient, extra_headers=None, recipient_user=None):
         """Send an HTML email using Django's mail system with optional headers.
 
         When ``context["ticket"]`` is present AND
@@ -348,23 +366,39 @@ class NotificationService:
         gets a signed Reply-To so inbound provider webhooks can verify
         ticket identity without trusting the mail client's threading
         headers.
+
+        ``recipient_user`` is the user ``recipient`` belongs to, when known.
+        While agent replies by email are on, a staff recipient who is not the
+        ticket's requester gets a Reply-To bound to them instead, and the
+        body says they can answer by replying
+        (docs/agent-email-replies.md).
         """
         if not recipient:
             return
 
         try:
             # Inject branding context for templates that use it
-            from escalated.mail.threading import get_branding_context, get_signed_reply_to
+            from escalated.mail import quoted_reply
+            from escalated.mail.threading import get_agent_reply_to, get_branding_context, get_signed_reply_to
+            from escalated.support.inbound_email_settings import reply_marker_enabled
 
             context.setdefault("branding", get_branding_context())
+
+            ticket = context.get("ticket")
+            agent_reply_to = get_agent_reply_to(ticket, recipient_user) if ticket is not None else None
+            # Per recipient, so a context shared by several sends is not changed.
+            context = {
+                **context,
+                "reply_marker": quoted_reply.marker_line() if ticket is not None and reply_marker_enabled() else "",
+                "agent_reply_hint": bool(agent_reply_to),
+            }
 
             html_body = render_to_string(template, context)
             from_email = getattr(settings, "DEFAULT_FROM_EMAIL", "support@escalated.dev")
 
             from django.core.mail import EmailMessage
 
-            ticket = context.get("ticket")
-            signed = get_signed_reply_to(ticket) if ticket is not None else None
+            signed = agent_reply_to or (get_signed_reply_to(ticket) if ticket is not None else None)
             reply_to = [signed] if signed else None
 
             msg = EmailMessage(
