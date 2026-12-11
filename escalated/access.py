@@ -82,6 +82,8 @@ ROUTE_PERMISSIONS: list[tuple[str, list[str]]] = [
     # The agent panel's personal routes (ADR 2026-11-05-agent-panel-data).
     ("agent_status", []),
     ("agent_notification*", []),
+    # Connect an AI assistant: an agent's own MCP tokens (docs/mcp.md).
+    ("agent_mcp_*", []),
     ("agent_ticket_read", VIEW),
     ("agent_ticket_unread", VIEW),
     ("agent_kb_search", ["kb.view"]),
@@ -103,6 +105,9 @@ ROUTE_PERMISSIONS: list[tuple[str, list[str]]] = [
     ("agent_ticket_show", VIEW),
     ("agent_ticket_follow", VIEW),
     ("agent_ticket_presence", VIEW),
+    # AI assist: any agent who can see the ticket (docs/ai-assist.md).
+    ("agent_ticket_ai_*", VIEW),
+    ("agent_ai_rewrite", VIEW),
     ("admin_tickets_index", VIEW),
     ("admin_tickets_show", VIEW),
     ("admin_tickets_follow", VIEW),
@@ -211,6 +216,11 @@ ROUTE_PERMISSIONS: list[tuple[str, list[str]]] = [
     *_resource("canned_responses", "macro"),
     # ---- Settings ----------------------------------------------------------
     ("admin_import_*", ["settings.manage"]),
+    # AI assist: the page and usage read, everything else (including the
+    # outbound test and model list) manages (docs/ai-assist.md).
+    ("admin_settings_ai", ["settings.view"]),
+    ("admin_settings_ai_usage", ["settings.view"]),
+    ("admin_settings_ai_*", ["settings.manage"]),
     ("admin_settings", ["settings.view"]),
     ("admin_settings_*_update", ["settings.manage"]),
     ("admin_settings_update", ["settings.manage"]),

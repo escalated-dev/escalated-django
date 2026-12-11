@@ -39,6 +39,7 @@ from escalated.serializers import (
 )
 from escalated.services import agent_panel
 from escalated.services.agent_inbox import AgentInbox, apply_filters, filter_errors
+from escalated.services.ai import settings as ai_settings
 from escalated.services.ticket_service import TicketService
 from escalated.ticket_access import assignable_agents
 from escalated.user_keys import user_pk
@@ -292,6 +293,8 @@ def ticket_show(request, ticket_id):
             "cannedResponses": CannedResponseSerializer.serialize_list(canned_responses),
             "canned_responses": CannedResponseSerializer.serialize_list(canned_responses),
             "macros": MacroSerializer.serialize_list(macros),
+            # AI assist (docs/ai-assist.md): None while it is off.
+            "ai": ai_settings.page_prop(),
             "statuses": [{"value": s.value, "label": s.label} for s in Ticket.Status],
             "priorities": [{"value": p.value, "label": p.label} for p in Ticket.Priority],
             "can_update": can_update_ticket(request.user, ticket),

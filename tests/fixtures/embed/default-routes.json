@@ -179,6 +179,19 @@
   "kwargs": {}
  },
  {
+  "path": "support/agent/ai/rewrite/",
+  "name": "escalated:agent_ai_rewrite",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.ai_assist.rewrite"
+  ],
+  "group": "agent",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
   "path": "support/agent/status/",
   "name": "escalated:agent_status",
   "layers": [
@@ -218,6 +231,47 @@
   ],
   "group": "agent",
   "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/agent/ai-assistants/",
+  "name": "escalated:agent_mcp_index",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.mcp.connect_index"
+  ],
+  "group": "agent",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/agent/ai-assistants/tokens/",
+  "name": "escalated:agent_mcp_tokens_store",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.mcp.connect_tokens_store"
+  ],
+  "group": "agent",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/agent/ai-assistants/tokens/<int:token_id>/",
+  "name": "escalated:agent_mcp_tokens_destroy",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.mcp.connect_tokens_destroy"
+  ],
+  "group": "agent",
+  "accepts": [
+   "DELETE"
+  ],
   "csrf_exempt": false,
   "kwargs": {}
  },
@@ -505,6 +559,32 @@
    "escalated/access.py:wrapped",
    "escalated/ticket_access.py:scoped",
    "escalated.views.agent.ticket_pin_reply"
+  ],
+  "group": "agent",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/agent/tickets/<esc_ticket:ticket_id>/ai/suggest-reply/",
+  "name": "escalated:agent_ticket_ai_suggest_reply",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.ai_assist.ticket_suggest_reply"
+  ],
+  "group": "agent",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/agent/tickets/<esc_ticket:ticket_id>/ai/summarize/",
+  "name": "escalated:agent_ticket_ai_summarize",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.ai_assist.ticket_summarize"
   ],
   "group": "agent",
   "accepts": [],
@@ -2560,6 +2640,127 @@
   "kwargs": {}
  },
  {
+  "path": "support/admin/settings/mcp/",
+  "name": "escalated:admin_settings_mcp",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.mcp.admin_settings"
+  ],
+  "group": "admin",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/admin/settings/mcp/",
+  "name": "escalated:admin_settings_mcp_update",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.mcp.admin_settings"
+  ],
+  "group": "admin",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/admin/settings/ai/",
+  "name": "escalated:admin_settings_ai",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.ai_assist.settings_ai"
+  ],
+  "group": "admin",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/admin/settings/ai/",
+  "name": "escalated:admin_settings_ai_update",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.ai_assist.settings_ai"
+  ],
+  "group": "admin",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/admin/settings/ai/usage/",
+  "name": "escalated:admin_settings_ai_usage",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.ai_assist.settings_ai_usage"
+  ],
+  "group": "admin",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/admin/settings/ai/test/",
+  "name": "escalated:admin_settings_ai_test",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.ai_assist.settings_ai_test"
+  ],
+  "group": "admin",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/admin/settings/ai/models/",
+  "name": "escalated:admin_settings_ai_models",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.ai_assist.settings_ai_models"
+  ],
+  "group": "admin",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/admin/settings/ai/connections/",
+  "name": "escalated:admin_settings_ai_connections_store",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.ai_assist.settings_ai_connections"
+  ],
+  "group": "admin",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/admin/settings/ai/connections/<int:connection_id>/",
+  "name": "escalated:admin_settings_ai_connection",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.ai_assist.settings_ai_connection"
+  ],
+  "group": "admin",
+  "accepts": [
+   "PUT",
+   "PATCH",
+   "DELETE"
+  ],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
   "path": "support/admin/settings/sso/",
   "name": "escalated:admin_settings_sso",
   "layers": [
@@ -3982,6 +4183,18 @@
   "layers": [
    "escalated/access.py:wrapped",
    "escalated.views.sso.jwt_callback"
+  ],
+  "group": null,
+  "accepts": [],
+  "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
+  "path": "support/api/v1/mcp",
+  "name": "escalated:api_mcp",
+  "layers": [
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.mcp.endpoint"
   ],
   "group": null,
   "accepts": [],

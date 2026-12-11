@@ -9,13 +9,20 @@ from escalated.models import ApiToken
 
 STAFF_ABILITIES = ("agent", "admin")
 
+# ApiToken.kind of the tokens agents make on the "Connect an AI assistant"
+# page (docs/mcp.md). They work only on the MCP endpoint.
+MCP_TOKEN_KIND = "mcp"
+MCP_ONLY_MESSAGE = "This token only works with the MCP endpoint."
 
-def authenticate_bearer(request):
+
+def authenticate_bearer(request, allow_mcp=False):
     """
     Authenticate the request's Bearer token.
 
     On success sets request.user and request.api_token and returns None;
-    otherwise returns the 401 JsonResponse to send.
+    otherwise returns the 401 JsonResponse to send. An MCP token answers 403
+    unless ``allow_mcp`` (only the MCP endpoint passes it), so an assistant
+    holding one cannot go around the admin's MCP settings through the REST API.
     """
     auth_header = request.META.get("HTTP_AUTHORIZATION", "")
     if not auth_header.startswith("Bearer "):
@@ -31,6 +38,9 @@ def authenticate_bearer(request):
 
     if api_token.is_expired:
         return JsonResponse({"message": "Token has expired."}, status=401)
+
+    if api_token.kind == MCP_TOKEN_KIND and not allow_mcp:
+        return JsonResponse({"message": MCP_ONLY_MESSAGE}, status=403)
 
     user = api_token.tokenable
     if user is None:
@@ -86,6 +96,8 @@ def api_token_required(ability=None):
                 refused = authenticate_bearer(request)
                 if refused is not None:
                     return refused
+            elif getattr(request.api_token, "kind", None) == MCP_TOKEN_KIND:
+                return JsonResponse({"message": MCP_ONLY_MESSAGE}, status=403)
             refused = check_token_ability(request, ability)
             if refused is not None:
                 return refused

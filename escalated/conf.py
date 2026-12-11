@@ -190,6 +190,59 @@ DEFAULTS = {
     "WIDGET_PREFLIGHT_MAX_AGE": 600,
     # Mount {prefix}/widget/embed.js. Set False when serving the bundle from a CDN.
     "WIDGET_SERVE_SCRIPT": True,
+    # MCP server (docs/mcp.md): an endpoint at {API_PREFIX}/mcp so an agent's
+    # own AI assistant (Claude Code, Claude Desktop, Cursor, VS Code, ...) can
+    # read and work tickets as that agent, with a token the agent creates on
+    # the "Connect an AI assistant" page. It does not need API_ENABLED.
+    #
+    # These are fallbacks: an admin's choice on Admin > Settings > MCP (the
+    # mcp_enabled, mcp_allow_customer_replies and mcp_allow_ticket_updates
+    # settings) wins once saved. While it is off the endpoint and the agent
+    # page answer 404. Keys set here are merged over these defaults.
+    #
+    # ALLOWED_ORIGINS lists extra browser origins (scheme://host[:port])
+    # allowed to call the endpoint. Requests without an Origin header (every
+    # desktop and command-line client) and from this site's own origin are
+    # always allowed.
+    "MCP": {
+        "ENABLED": env_bool("ESCALATED_MCP_ENABLED", False),
+        "ALLOW_CUSTOMER_REPLIES": env_bool("ESCALATED_MCP_ALLOW_CUSTOMER_REPLIES", False),
+        "ALLOW_TICKET_UPDATES": env_bool("ESCALATED_MCP_ALLOW_TICKET_UPDATES", True),
+        "ALLOWED_ORIGINS": [],
+    },
+    # AI assist (docs/ai-assist.md): Suggest reply, Summarize and Rewrite on
+    # the agent ticket page, through a provider connection an admin adds on
+    # Admin > Settings > AI assist. Off by default: while ENABLED is false no
+    # AI URL answers (404) and nothing is sent anywhere.
+    #
+    # Every key except TIMEOUT and MAX_CONTEXT_CHARACTERS is also an admin
+    # setting (ai_<key in lower case>, e.g. ai_enabled). A value saved on the
+    # admin page wins; these are the fallbacks until one is saved. Keys set
+    # here are merged over these defaults.
+    "AI": {
+        "ENABLED": env_bool("ESCALATED_AI_ENABLED", False),
+        "DEFAULT_CONNECTION_ID": None,
+        "FEATURE_SUGGEST_REPLY": True,
+        "FEATURE_SUMMARIZE": True,
+        "FEATURE_REWRITE": True,
+        # Added to every prompt: tone, company facts, sign-off rules.
+        "INSTRUCTIONS": "",
+        "INCLUDE_INTERNAL_NOTES": False,
+        "INCLUDE_CUSTOMER_EMAIL": False,
+        # Up to 3 matching published articles in the suggest-reply context.
+        "KNOWLEDGE_BASE": True,
+        "MAX_OUTPUT_TOKENS": 800,
+        "TEMPERATURE": 0.3,
+        # Per agent.
+        "REQUESTS_PER_MINUTE": 10,
+        # Store prompt and response text in the usage log (encrypted). Off
+        # keeps metadata only: who, when, which feature, tokens, duration.
+        "LOG_CONTENT": False,
+        # Seconds to wait for the provider (10 more to connect).
+        "TIMEOUT": int(os.environ.get("ESCALATED_AI_TIMEOUT", "60") or 60),
+        # Ticket context sent to the provider; oldest messages go first.
+        "MAX_CONTEXT_CHARACTERS": 24000,
+    },
     # Plugin system settings
     "PLUGINS_ENABLED": True,
     "PLUGINS_PATH": None,  # Defaults to <BASE_DIR>/plugins/escalated at runtime
@@ -265,6 +318,10 @@ def get_setting(name):
         return {**DEFAULTS["GUEST_ACCESS"], **value}
     if name in ("AGENT_REPLIES", "REOPEN_ON_REPLY") and isinstance(value, dict):
         return {**DEFAULTS[name], **value}
+    if name == "MCP" and isinstance(value, dict):
+        return {**DEFAULTS["MCP"], **{str(key).upper(): item for key, item in value.items()}}
+    if name == "AI" and isinstance(value, dict):
+        return {**DEFAULTS["AI"], **{str(key).upper(): item for key, item in value.items()}}
 
     return value
 

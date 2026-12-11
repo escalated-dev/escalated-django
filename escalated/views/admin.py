@@ -10,7 +10,7 @@ from django.db import transaction
 from django.db.models import Count, Max, Q
 from django.http import HttpResponseForbidden, HttpResponseNotAllowed, HttpResponseNotFound, JsonResponse
 from django.shortcuts import redirect
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 from django.utils.text import slugify
 from django.utils.translation import gettext as _
@@ -1210,6 +1210,8 @@ def settings_index(request):
             "supported_settings": supported,
             "agent_replies_notice": agent_replies_notice,
             "scheduler": scheduler.page_prop(),
+            # Settings that have a page of their own, linked from this one.
+            "setting_pages": _setting_pages(),
         },
     )
 
@@ -1225,6 +1227,15 @@ def _reply_by_email_settings():
         "reopen_on_agent_reply": inbound_email_settings.reopen_on_reply("agent"),
         "strip_quoted_requester_replies": inbound_email_settings.strip_quoted_requester_replies(),
     }
+
+
+def _setting_pages():
+    from escalated.views.mcp import setting_pages
+
+    try:
+        return setting_pages()
+    except NoReverseMatch:
+        return []
 
 
 _SETTINGS_BOOL_DEFAULTS = {
@@ -4387,9 +4398,9 @@ def users_index(request):
         slug_of = {role.pk: role.slug for role in roles}
         assigned: dict[int, list[str]] = {}
         through = Role.users.through
-        for user_pk, role_pk in through.objects.filter(user_id__in=page_user_ids).values_list("user_id", "role_id"):
+        for member_pk, role_pk in through.objects.filter(user_id__in=page_user_ids).values_list("user_id", "role_id"):
             if role_pk in slug_of:
-                assigned.setdefault(user_pk, []).append(slug_of[role_pk])
+                assigned.setdefault(member_pk, []).append(slug_of[role_pk])
         for row in rows:
             row["roles"] = sorted(assigned.get(row["id"], []))
         extra["roles"] = [{"id": role.pk, "name": role.name, "slug": role.slug} for role in roles]
