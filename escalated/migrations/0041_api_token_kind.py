@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("escalated", "0039_agent_panel_data"),
+        ("escalated", "0040_ai_assist"),
     ]
 
     operations = [
