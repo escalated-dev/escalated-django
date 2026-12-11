@@ -4314,9 +4314,9 @@ def users_index(request):
         slug_of = {role.pk: role.slug for role in roles}
         assigned: dict[int, list[str]] = {}
         through = Role.users.through
-        for user_pk, role_pk in through.objects.filter(user_id__in=page_user_ids).values_list("user_id", "role_id"):
+        for member_pk, role_pk in through.objects.filter(user_id__in=page_user_ids).values_list("user_id", "role_id"):
             if role_pk in slug_of:
-                assigned.setdefault(user_pk, []).append(slug_of[role_pk])
+                assigned.setdefault(member_pk, []).append(slug_of[role_pk])
         for row in rows:
             row["roles"] = sorted(assigned.get(row["id"], []))
         extra["roles"] = [{"id": role.pk, "name": role.name, "slug": role.slug} for role in roles]
