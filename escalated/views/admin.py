@@ -10,7 +10,7 @@ from django.db import transaction
 from django.db.models import Count, Max, Q
 from django.http import HttpResponseForbidden, HttpResponseNotAllowed, HttpResponseNotFound, JsonResponse
 from django.shortcuts import redirect
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 from django.utils.text import slugify
 from django.utils.translation import gettext as _
@@ -1193,8 +1193,19 @@ def settings_index(request):
             "errors": request.session.pop(SETTINGS_ERRORS_SESSION_KEY, {}),
             "supported_settings": SUPPORTED_SETTINGS,
             "scheduler": scheduler.page_prop(),
+            # Settings that have a page of their own, linked from this one.
+            "setting_pages": _setting_pages(),
         },
     )
+
+
+def _setting_pages():
+    from escalated.views.mcp import setting_pages
+
+    try:
+        return setting_pages()
+    except NoReverseMatch:
+        return []
 
 
 _SETTINGS_BOOL_DEFAULTS = {

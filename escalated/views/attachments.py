@@ -38,6 +38,9 @@ def _bearer_user(request):
     api_token = ApiToken.find_by_plain_text(plain_text) if plain_text else None
     if api_token is None or api_token.is_expired:
         return None, JsonResponse({"message": "Invalid token."}, status=401)
+    if api_token.kind == "mcp":
+        # MCP tokens work only on the MCP endpoint (docs/mcp.md).
+        return None, JsonResponse({"message": "This token only works with the MCP endpoint."}, status=403)
     user = api_token.tokenable
     if user is None:
         return None, JsonResponse({"message": "Token owner not found."}, status=401)

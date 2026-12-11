@@ -95,6 +95,10 @@ ROUTES = {
     "escalated.agent.notifications.index": r("agent_notifications"),
     "escalated.agent.notifications.read-all": r("agent_notifications_read_all", POST),
     "escalated.agent.notifications.read": r("agent_notification_read", POST, notification_id="notification"),
+    # Connect an AI assistant (docs/mcp.md); these answer 404 while MCP is off.
+    "escalated.agent.mcp.index": r("agent_mcp_index"),
+    "escalated.agent.mcp.tokens.store": r("agent_mcp_tokens_store", POST),
+    "escalated.agent.mcp.tokens.destroy": r("agent_mcp_tokens_destroy", DELETE, token_id="token"),
     # AI assist (docs/ai-assist.md); these answer 404 while it is off.
     "escalated.agent.tickets.ai.suggest-reply": r("agent_ticket_ai_suggest_reply", POST, **T),
     "escalated.agent.tickets.ai.summarize": r("agent_ticket_ai_summarize", POST, **T),
@@ -299,6 +303,10 @@ ROUTES = {
     "escalated.admin.settings.email.update": r("admin_settings_email_update", POST),
     "escalated.admin.settings.sso": r("admin_settings_sso"),
     "escalated.admin.settings.sso.update": r("admin_settings_sso", POST),
+    # MCP server (docs/mcp.md)
+    "escalated.admin.settings.mcp": r("admin_settings_mcp"),
+    "escalated.admin.settings.mcp.update": r("admin_settings_mcp_update", POST),
+    "escalated.api.mcp": r("api_mcp", POST),
     # AI assist (docs/ai-assist.md)
     "escalated.admin.settings.ai": r("admin_settings_ai"),
     "escalated.admin.settings.ai.update": r("admin_settings_ai_update", POST),
