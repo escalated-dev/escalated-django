@@ -4,6 +4,7 @@ import re
 from urllib.parse import urlparse
 
 from escalated.conf import get_setting
+from escalated.mail import sender_authentication
 from escalated.mail.adapters.base import BaseAdapter
 from escalated.mail.inbound_message import InboundMessage
 
@@ -144,6 +145,27 @@ class SESAdapter(BaseAdapter):
             references=headers.get("References"),
             headers=headers,
             attachments=[],  # SES SNS notifications don't include attachments inline
+            authentication=self.authentication(ses_message),
+        )
+
+    @staticmethod
+    def authentication(ses_message: dict) -> dict | None:
+        """
+        Sender authentication from the SES receipt verdicts
+        (``receipt.spfVerdict`` / ``dkimVerdict`` / ``dmarcVerdict``). The SNS
+        notification comes from AWS, so these are trusted; any
+        Authentication-Results header inside the message is not read.
+        """
+        receipt = ses_message.get("receipt") if isinstance(ses_message.get("receipt"), dict) else {}
+        mail = ses_message.get("mail") if isinstance(ses_message.get("mail"), dict) else {}
+        dkim_signatures = [
+            str(header.get("value") or "")
+            for header in (mail.get("headers") if isinstance(mail.get("headers"), list) else [])
+            if isinstance(header, dict) and str(header.get("name") or "").lower() == "dkim-signature"
+        ]
+        source = mail.get("source")
+        return sender_authentication.from_ses_receipt(
+            receipt, str(source) if source is not None else None, dkim_signatures
         )
 
     def _handle_subscription_confirmation(self, data):

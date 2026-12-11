@@ -1062,6 +1062,11 @@ class InboundEmail(models.Model):
         PROCESSED = "processed", _("Processed")
         FAILED = "failed", _("Failed")
         SPAM = "spam", _("Spam")
+        # Refused on purpose, such as an agent's emailed reply that failed a
+        # check; the reason code is in error_message.
+        REJECTED = "rejected", _("Rejected")
+        # Dropped without action, such as an out-of-office reply.
+        IGNORED = "ignored", _("Ignored")
 
     message_id = models.CharField(max_length=500, unique=True, null=True, blank=True)
     from_email = models.CharField(max_length=500)
@@ -1133,6 +1138,26 @@ class InboundEmail(models.Model):
         """Mark this inbound email as spam."""
         self.status = self.Status.SPAM
         self.save(update_fields=["status", "updated_at"])
+
+    def mark_rejected(self, reason, ticket=None):
+        """
+        Record a message that was refused on purpose, such as an agent's
+        emailed reply that failed a check. The reason code is kept in
+        error_message.
+        """
+        self.status = self.Status.REJECTED
+        self.error_message = reason
+        if ticket is not None:
+            self.ticket = ticket
+        self.processed_at = timezone.now()
+        self.save(update_fields=["status", "error_message", "ticket", "processed_at", "updated_at"])
+
+    def mark_ignored(self, reason):
+        """Record a message dropped without action, such as an automatic reply."""
+        self.status = self.Status.IGNORED
+        self.error_message = reason
+        self.processed_at = timezone.now()
+        self.save(update_fields=["status", "error_message", "processed_at", "updated_at"])
 
 
 # ---------------------------------------------------------------------------

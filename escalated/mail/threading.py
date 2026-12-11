@@ -11,12 +11,19 @@ Also provides :func:`get_signed_reply_to` for setting the Reply-To
 header on outbound messages when ``ESCALATED_EMAIL_INBOUND_SECRET`` is
 configured — inbound providers verify the HMAC prefix before routing
 replies to tickets.
+
+While agent replies by email are on (``ESCALATED["AGENT_REPLIES"]["ENABLED"]``
+or the ``agent_replies_enabled`` setting), :func:`get_reply_to_for` gives a
+staff member who is not the ticket's requester a Reply-To bound to them
+(:func:`escalated.mail.message_id_util.build_agent_reply_to`); everyone else,
+and everyone while the option is off, gets the ticket's requester Reply-To.
 """
 
 from django.conf import settings
 
 from escalated.conf import get_setting
 from escalated.mail.message_id_util import (
+    build_agent_reply_to,
     build_message_id,
     build_reply_to,
 )
@@ -102,6 +109,42 @@ def get_signed_reply_to(ticket):
     if not secret:
         return None
     return build_reply_to(ticket.pk, secret, get_email_domain())
+
+
+def get_agent_reply_to(ticket, user):
+    """
+    The agent Reply-To for a staff recipient who is not the ticket's
+    requester, or ``None`` for anyone else, for a user id that cannot be
+    written into an address, or while the option or the secret is unset.
+    """
+    from escalated.services.agent_panel import is_staff_user
+    from escalated.support.inbound_email_settings import agent_replies_enabled
+
+    secret = get_inbound_secret()
+    if not secret or ticket is None or user is None or getattr(user, "pk", None) is None:
+        return None
+    if not agent_replies_enabled() or is_ticket_requester(ticket, user) or not is_staff_user(user):
+        return None
+    return build_agent_reply_to(ticket.pk, user.pk, secret, get_email_domain())
+
+
+def get_reply_to_for(ticket, user=None):
+    """
+    The Reply-To for one recipient's copy of a ticket notification: their own
+    agent address (see :func:`get_agent_reply_to`), else the ticket's signed
+    Reply-To, else ``None`` when no inbound secret is configured.
+    """
+    return get_agent_reply_to(ticket, user) or get_signed_reply_to(ticket)
+
+
+def is_ticket_requester(ticket, user):
+    """Whether ``user`` is the ticket's requester."""
+    from django.contrib.contenttypes.models import ContentType
+
+    if user is None or not ticket.requester_object_id or ticket.requester_content_type_id is None:
+        return False
+    content_type = ContentType.objects.get_for_model(user)
+    return ticket.requester_content_type_id == content_type.pk and str(ticket.requester_object_id) == str(user.pk)
 
 
 def get_branding_context():

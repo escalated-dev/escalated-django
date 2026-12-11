@@ -13,7 +13,7 @@
         .reference { font-family: monospace; font-weight: bold; color: #d97706; }
     </style>
 </head>
-<body>
+<body>{% include "escalated/emails/_reply_marker.html" %}
     <div class="header">
         <h2 style="margin: 0;">{% trans "Ticket Escalated" %}</h2>
     </div>
@@ -37,7 +37,7 @@
                 </tr>
                 {% endif %}
             </table>
-        </div>
+        </div>{% if agent_reply_hint and ticket.description %}<div style="margin-top: 16px; padding: 12px; background: white; border-radius: 6px; border: 1px solid #e5e7eb;"><strong>{% trans "Description:" %}</strong><p>{{ ticket.description|linebreaksbr }}</p></div>{% endif %}
 
         <p>{% trans "This ticket requires immediate attention. Please review and take action." %}</p>
     </div>

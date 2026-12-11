@@ -13,7 +13,7 @@
         .reference { font-family: monospace; font-weight: bold; color: #4f46e5; }
     </style>
 </head>
-<body>
+<body>{% include "escalated/emails/_reply_marker.html" %}
     <div class="header">
         <h2 style="margin: 0;">{% blocktrans with ref=ticket.reference %}New Reply on Ticket{% endblocktrans %} <span class="reference" style="color: white;">{{ ticket.reference }}</span></h2>
     </div>
@@ -33,7 +33,7 @@
         <p style="margin-top: 20px;">{% trans "Log in to your account to view the full conversation and respond." %}</p>
     </div>
     <div class="footer">
-        <p>{% trans "This is an automated message from the support system. Please do not reply directly to this email." %}</p>
+        <p>{% if reply_marker or agent_reply_hint %}{% trans "This is an automated message from the support system." %}{% else %}{% trans "This is an automated message from the support system. Please do not reply directly to this email." %}{% endif %}</p>
     </div>
 </body>
 </html>

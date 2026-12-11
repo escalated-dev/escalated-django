@@ -434,3 +434,48 @@ msgstr "Thank you for reaching out to us. We hope we were able to help!"
 # --- Escalated Support (app verbose name) ---
 msgid "Escalated Support"
 msgstr "Escalated Support"
+
+# --- Agent reply by email (docs/agent-email-replies.md) ---
+msgid "Rejected"
+msgstr "Rejected"
+
+msgid "Ignored"
+msgstr "Ignored"
+
+msgid "Reply above this line"
+msgstr "Reply above this line"
+
+msgid "Reply to this email to answer the customer, or start with #note for an internal note."
+msgstr "Reply to this email to answer the customer, or start with #note for an internal note."
+
+#, python-format
+msgid "Your reply to %(reference)s did not post"
+msgstr "Your reply to %(reference)s did not post"
+
+#, python-format
+msgid "Your emailed reply to ticket %(reference)s did not post: %(reason)s"
+msgstr "Your emailed reply to ticket %(reference)s did not post: %(reason)s"
+
+msgid "Open the ticket to reply there instead."
+msgstr "Open the ticket to reply there instead."
+
+msgid "it was sent from an address that does not match your account."
+msgstr "it was sent from an address that does not match your account."
+
+msgid "your mail server did not prove the message came from your domain (DMARC, or SPF and DKIM, did not pass)."
+msgstr "your mail server did not prove the message came from your domain (DMARC, or SPF and DKIM, did not pass)."
+
+msgid "sender checks for replies by email are not set up yet. An administrator needs to finish the setup under Settings > Replies by Email."
+msgstr "sender checks for replies by email are not set up yet. An administrator needs to finish the setup under Settings > Replies by Email."
+
+msgid "replies by email are not accepted from your email domain."
+msgstr "replies by email are not accepted from your email domain."
+
+msgid "you no longer have access to this ticket."
+msgstr "you no longer have access to this ticket."
+
+msgid "the ticket no longer exists."
+msgstr "the ticket no longer exists."
+
+msgid "no new text was found above the quoted message."
+msgstr "no new text was found above the quoted message."

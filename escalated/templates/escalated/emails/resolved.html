@@ -12,7 +12,7 @@
         .reference { font-family: monospace; font-weight: bold; color: #059669; }
     </style>
 </head>
-<body>
+<body>{% include "escalated/emails/_reply_marker.html" %}
     <div class="header">
         <h2 style="margin: 0;">{% trans "Ticket Resolved" %}</h2>
     </div>
@@ -25,7 +25,7 @@
         <p>{% trans "Thank you for reaching out to us. We hope we were able to help!" %}</p>
     </div>
     <div class="footer">
-        <p>{% trans "This is an automated message from the support system. Please do not reply directly to this email." %}</p>
+        <p>{% if reply_marker or agent_reply_hint %}{% trans "This is an automated message from the support system." %}{% else %}{% trans "This is an automated message from the support system. Please do not reply directly to this email." %}{% endif %}</p>
     </div>
 </body>
 </html>

@@ -1,15 +1,28 @@
+import html as html_module
 import logging
 import os
 import re
 import secrets
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.core.exceptions import ValidationError
+from django.template.loader import render_to_string
+from django.utils.translation import gettext as _
 
 from escalated.conf import get_setting
+from escalated.mail import quoted_reply, sender_authentication
 from escalated.mail.inbound_message import InboundMessage
-from escalated.mail.message_id_util import parse_ticket_id_from_message_id, verify_reply_to
+from escalated.mail.message_id_util import (
+    is_agent_reply_to,
+    parse_ticket_id_from_message_id,
+    verify_agent_reply_to,
+    verify_reply_to,
+)
 from escalated.mail.threading import get_inbound_secret
 from escalated.models import Contact, InboundEmail, Ticket
+from escalated.support import inbound_email_settings
 
 logger = logging.getLogger("escalated")
 
@@ -25,14 +38,41 @@ class InboundEmailService:
     Processing flow:
     1. Check for duplicate message_id
     2. Create InboundEmail log record
-    3. Find an existing ticket (signed Reply-To when a secret is set,
+    3. A message sent to a staff member's own Reply-To (agent reply by
+       email, docs/agent-email-replies.md) either posts on the ticket as
+       them or is rejected; it never opens a ticket
+    4. Find an existing ticket (signed Reply-To when a secret is set,
        otherwise Message-ID headers and the subject reference)
-    4. Reply as the ticket's requester when the sender is that requester;
+    5. Reply as the ticket's requester when the sender is that requester;
        otherwise create a new ticket (registered user, or guest)
-    5. Reopen a resolved/closed ticket on an accepted reply
-    6. Handle attachments
-    7. Update InboundEmail record with result
+    6. Reopen a resolved/closed ticket on an accepted reply, as
+       reopen_on_reply says (requester default: always)
+    7. Handle attachments
+    8. Update InboundEmail record with result
     """
+
+    # Why an agent's emailed reply was refused. Stored on the inbound email
+    # (status "rejected", reason in error_message). The first two never send
+    # a notice: the address was forged or names nobody, so there is no one
+    # trustworthy to tell.
+    REJECT_INVALID_ADDRESS = "invalid_address"
+    REJECT_UNKNOWN_USER = "unknown_user"
+    REJECT_TICKET_NOT_FOUND = "ticket_not_found"
+    REJECT_SENDER_MISMATCH = "sender_mismatch"
+    REJECT_NO_ACCESS = "no_access"
+    REJECT_DOMAIN_NOT_ALLOWED = "domain_not_allowed"
+    REJECT_NOT_AUTHENTICATED = "not_authenticated"
+    # Header-based sender results, but no trusted authserv-id configured.
+    REJECT_AUTHENTICATION_NOT_CONFIGURED = "authentication_not_configured"
+    REJECT_EMPTY_BODY = "empty_body"
+
+    SILENT_REJECTIONS = (REJECT_INVALID_ADDRESS, REJECT_UNKNOWN_USER)
+
+    # Rejection notices one staff member can receive per hour.
+    REJECTION_NOTICES_PER_HOUR = 3
+
+    # First line that turns an agent's emailed reply into an internal note.
+    NOTE_COMMAND = "#note"
 
     ALLOWED_TAGS = {
         "p",
@@ -166,12 +206,17 @@ class InboundEmailService:
         return clean
 
     @staticmethod
-    def _get_sanitized_body(message) -> str:
-        """Return the best available body, sanitizing HTML if no plain text is available."""
+    def _get_sanitized_body(message, strip_quotes: bool = False) -> str:
+        """Return the best available body, sanitizing HTML if no plain text is available.
+
+        With ``strip_quotes``, quoted history is cut first
+        (:mod:`escalated.mail.quoted_reply`).
+        """
         if message.body_text:
-            return message.body_text
+            return quoted_reply.strip_text(message.body_text) if strip_quotes else message.body_text
         if message.body_html:
-            return InboundEmailService._sanitize_html(message.body_html) or ""
+            html = quoted_reply.strip_html(message.body_html) if strip_quotes else message.body_html
+            return InboundEmailService._sanitize_html(html) or ""
         return ""
 
     @staticmethod
@@ -211,6 +256,14 @@ class InboundEmailService:
         )
 
         try:
+            # A reply sent to a staff member's own Reply-To. Handled completely
+            # here: it either posts on the ticket as that staff member or is
+            # rejected, and never opens a ticket.
+            agent_address = InboundEmailService._agent_reply_address(message)
+            if agent_address is not None:
+                InboundEmailService._process_agent_reply(message, agent_address, inbound)
+                return inbound
+
             ticket, reply = InboundEmailService._process_message(message, inbound)
             inbound.mark_processed(ticket, reply)
             logger.info(
@@ -244,9 +297,9 @@ class InboundEmailService:
             author = ticket.requester
             reply = InboundEmailService._add_reply(driver, ticket, author, message)
 
-            # Only an accepted reply reopens a resolved or closed ticket.
-            if ticket.status in (Ticket.Status.RESOLVED, Ticket.Status.CLOSED):
-                driver.transition_status(ticket, author, Ticket.Status.REOPENED)
+            # Only an accepted reply reopens a resolved or closed ticket, as
+            # reopen_on_reply.requester says (default: always, as before).
+            InboundEmailService._reopen_after_reply(driver, ticket, "requester", author)
 
             # Handle attachments on the reply
             InboundEmailService._handle_attachments(reply, message.attachments)
@@ -318,6 +371,355 @@ class InboundEmailService:
         return requester_email.strip().lower() == sender
 
     @staticmethod
+    def _reopen_after_reply(driver, ticket, kind: str, causer):
+        """
+        Reopen a resolved or closed ticket after an emailed reply, as
+        reopen_on_reply says for this kind of reply ("requester" or "agent"):
+        always (resolved or closed), resolved_only, or never.
+        """
+        mode = inbound_email_settings.reopen_on_reply(kind)
+        if mode == inbound_email_settings.REOPEN_ALWAYS:
+            reopen = ticket.status in (Ticket.Status.RESOLVED, Ticket.Status.CLOSED)
+        elif mode == inbound_email_settings.REOPEN_RESOLVED_ONLY:
+            reopen = ticket.status == Ticket.Status.RESOLVED
+        else:
+            reopen = False
+        if reopen:
+            driver.transition_status(ticket, causer, Ticket.Status.REOPENED)
+
+    # ----- Agent reply by email -----
+
+    @staticmethod
+    def _agent_reply_address(message: InboundMessage):
+        """
+        The agent Reply-To this message was sent to, if any. Only looked for
+        while agent replies are on and an inbound secret is set; otherwise
+        such a message takes today's path. The shape is enough to claim the
+        message: whether the MAC is valid is decided in
+        :meth:`_process_agent_reply`, so a forged address is rejected rather
+        than opening a ticket.
+        """
+        if not get_inbound_secret() or not inbound_email_settings.agent_replies_enabled():
+            return None
+        for address in message.recipient_addresses():
+            if is_agent_reply_to(address):
+                return address
+        return None
+
+    @staticmethod
+    def _process_agent_reply(message: InboundMessage, address: str, inbound: InboundEmail):
+        """
+        Post a staff member's emailed reply on the ticket, or reject it.
+
+        An out-of-office or other automatic reply is ignored first (status
+        "ignored", no notice). Identity comes from the signed address alone.
+        Every one of these must hold, in this order, or the message is
+        rejected with the reason shown:
+
+          1. the address MAC verifies                  invalid_address (no notice)
+          2. the user it names exists                  unknown_user (no notice)
+          3. the ticket it names exists                ticket_not_found
+          4. From equals the user's stored email       sender_mismatch
+          5. the user is an active agent or admin and
+             may reply to the ticket (department and
+             account scoping, roles and permissions
+             when on)                                  no_access
+          6. From's domain is allowed, when a list is
+             set (agent_replies_allowed_domains)       domain_not_allowed
+          7. sender authentication passes, when
+             agent_replies_require_authentication      not_authenticated, or
+             (header results with no trusted
+             authserv-id configured)                   authentication_not_configured
+          8. text is left after cutting quoted history empty_body
+
+        A first line of exactly "#note" makes it an internal note, which also
+        needs the internal-note permission (no_access otherwise).
+        """
+        from escalated.drivers import get_driver
+
+        if InboundEmailService._is_auto_reply(message):
+            inbound.mark_ignored("auto_reply")
+            logger.info(f"Ignored an automatic reply to an agent address (inbound email {inbound.pk})")
+            return
+
+        verified = verify_agent_reply_to(address, get_inbound_secret())
+        if verified is None:
+            InboundEmailService._reject_agent_reply(inbound, InboundEmailService.REJECT_INVALID_ADDRESS)
+            return
+        ticket_id, user_id = verified
+
+        agent = InboundEmailService._find_user_by_id(user_id)
+        if agent is None:
+            InboundEmailService._reject_agent_reply(
+                inbound, InboundEmailService.REJECT_UNKNOWN_USER, ticket_id=ticket_id
+            )
+            return
+
+        ticket = Ticket.objects.filter(pk=ticket_id).first()
+        if ticket is None:
+            InboundEmailService._reject_agent_reply(
+                inbound, InboundEmailService.REJECT_TICKET_NOT_FOUND, agent=agent, ticket_id=ticket_id
+            )
+            return
+
+        reason = InboundEmailService._agent_reply_check(message, agent, ticket)
+        if reason is not None:
+            InboundEmailService._reject_agent_reply(inbound, reason, agent=agent, ticket=ticket)
+            return
+
+        body, is_note = InboundEmailService._agent_reply_body(message)
+        if is_note and not InboundEmailService._may_add_note(agent, ticket):
+            InboundEmailService._reject_agent_reply(
+                inbound, InboundEmailService.REJECT_NO_ACCESS, agent=agent, ticket=ticket
+            )
+            return
+        if not InboundEmailService._plain_text(body).strip():
+            InboundEmailService._reject_agent_reply(
+                inbound, InboundEmailService.REJECT_EMPTY_BODY, agent=agent, ticket=ticket
+            )
+            return
+
+        # Through the driver, so reply_created fires and the customer is
+        # mailed exactly as for a reply typed in the app. A note fires
+        # internal_note_added instead and mails no customer.
+        driver = get_driver()
+        reply = driver.add_reply(
+            ticket,
+            agent,
+            {
+                "body": body,
+                "is_internal_note": is_note,
+                "metadata": {"source": "inbound_email", "message_id": message.message_id},
+            },
+        )
+        InboundEmailService._handle_attachments(reply, message.attachments)
+        if not is_note:
+            InboundEmailService._reopen_after_reply(driver, ticket, "agent", agent)
+
+        inbound.mark_processed(ticket, reply)
+        logger.info(
+            f"Agent email reply posted on ticket {ticket.reference} "
+            f"(inbound email {inbound.pk}, reply {reply.pk}, internal note: {is_note})"
+        )
+
+    @staticmethod
+    def _agent_reply_check(message: InboundMessage, agent, ticket):
+        """Checks 4 to 7 of :meth:`_process_agent_reply`: the rejection reason, or None."""
+        stored_email = InboundEmailService._normalize_email(getattr(agent, "email", None))
+        if not stored_email or InboundEmailService._normalize_email(message.from_email) != stored_email:
+            return InboundEmailService.REJECT_SENDER_MISMATCH
+
+        if not InboundEmailService._may_reply(agent, ticket):
+            return InboundEmailService.REJECT_NO_ACCESS
+
+        allowed_domains = inbound_email_settings.agent_replies_allowed_domains()
+        if allowed_domains and message.from_domain() not in allowed_domains:
+            return InboundEmailService.REJECT_DOMAIN_NOT_ALLOWED
+
+        if inbound_email_settings.agent_replies_require_authentication():
+            result = sender_authentication.evaluate(
+                message.authentication, message.from_domain(), inbound_email_settings.trusted_authserv_ids()
+            )
+            if result == sender_authentication.RESULT_NOT_CONFIGURED:
+                return InboundEmailService.REJECT_AUTHENTICATION_NOT_CONFIGURED
+            if result != sender_authentication.RESULT_PASS:
+                return InboundEmailService.REJECT_NOT_AUTHENTICATED
+
+        return None
+
+    @staticmethod
+    def _may_reply(agent, ticket) -> bool:
+        """
+        Still an active agent or admin, allowed to reply to the ticket
+        (department visibility and account scoping, as the agent screens
+        apply them) and, while roles and permissions are on, holding
+        reply.create.
+        """
+        from escalated.access import allows
+        from escalated.permissions import can_reply_ticket
+        from escalated.services.agent_panel import is_staff_user
+
+        if getattr(agent, "is_active", True) is False:
+            return False
+        return is_staff_user(agent) and can_reply_ticket(agent, ticket) and allows(agent, "reply.create")
+
+    @staticmethod
+    def _may_add_note(agent, ticket) -> bool:
+        from escalated.access import allows
+        from escalated.permissions import can_add_note
+
+        return can_add_note(agent, ticket) and allows(agent, "reply.create_internal")
+
+    @staticmethod
+    def _agent_reply_body(message: InboundMessage):
+        """The text to post for an agent's emailed reply, with quoted history cut, and whether it is a note."""
+        if message.body_text:
+            return InboundEmailService._extract_note_command(
+                quoted_reply.strip_text(message.body_text, keep_whole_if_empty=False)
+            )
+        if message.body_html:
+            html = quoted_reply.strip_html(message.body_html, keep_whole_if_empty=False)
+            html, is_note = InboundEmailService._extract_note_command_from_html(html)
+            return InboundEmailService._sanitize_html(html) or "", is_note
+        return "", False
+
+    @staticmethod
+    def _extract_note_command(text: str):
+        lines = re.split(r"\r\n|\r|\n", text)
+        for index, line in enumerate(lines):
+            if not line.strip():
+                continue
+            if line.strip().lower() != InboundEmailService.NOTE_COMMAND:
+                return text, False
+            del lines[index]
+            return "\n".join(lines).strip(), True
+        return text, False
+
+    @staticmethod
+    def _extract_note_command_from_html(html: str):
+        plain = re.sub(r"<br\s*/?>|</(p|div|li|h[1-6])>", "\n", html, flags=re.IGNORECASE)
+        _, is_note = InboundEmailService._extract_note_command(InboundEmailService._plain_text(plain))
+        if not is_note:
+            return html, False
+        pattern = re.escape(InboundEmailService.NOTE_COMMAND) + r"\s*(<br\s*/?>)?"
+        return re.sub(pattern, "", html, count=1, flags=re.IGNORECASE), True
+
+    @staticmethod
+    def _plain_text(html: str) -> str:
+        return html_module.unescape(re.sub(r"<[^>]*>", "", html or ""))
+
+    @staticmethod
+    def _is_auto_reply(message: InboundMessage) -> bool:
+        """An out-of-office or other automatic reply (RFC 3834 Auto-Submitted, Precedence, X-Autoreply)."""
+        headers = {str(name).strip().lower(): value for name, value in (message.headers or {}).items()}
+
+        def header(name):
+            value = headers.get(name)
+            return str(value).strip().lower() if isinstance(value, (str, int, float)) else ""
+
+        auto_submitted = header("auto-submitted").split(";", 1)[0].strip()
+        if auto_submitted and auto_submitted != "no":
+            return True
+        if header("precedence") in ("bulk", "junk", "auto_reply"):
+            return True
+        return header("x-autoreply") != "" or header("x-autorespond") != ""
+
+    @staticmethod
+    def _find_user_by_id(user_id: str):
+        """
+        The user with exactly this id (an integer, UUID or ULID as written in
+        the address), or None. The id is compared as written, so lenient
+        casting ("007" -> 7) cannot match another user.
+        """
+        user_model = get_user_model()
+        try:
+            user = user_model._default_manager.filter(pk=user_id).first()
+        except (ValueError, TypeError, ValidationError):
+            return None
+        if user is None or str(user.pk) != user_id:
+            return None
+        return user
+
+    @staticmethod
+    def _normalize_email(email) -> str:
+        return str(email or "").strip().lower()
+
+    @staticmethod
+    def _reject_agent_reply(inbound, reason, agent=None, ticket=None, ticket_id=None):
+        """
+        Mark an agent's emailed reply rejected, log it, and tell the staff
+        member at their stored address (at most three notices an hour),
+        unless the reason is one that sends no notice or notices are off.
+        """
+        inbound.mark_rejected(reason, ticket)
+        logger.warning(
+            f"Agent email reply rejected: {reason} (inbound email {inbound.pk}, "
+            f"ticket {ticket.pk if ticket else ticket_id or '?'}, user {agent.pk if agent else '?'})"
+        )
+
+        if agent is None or reason in InboundEmailService.SILENT_REJECTIONS:
+            return
+        if not inbound_email_settings.agent_replies_notify_on_rejection():
+            return
+        stored_email = str(getattr(agent, "email", "") or "").strip()
+        if not stored_email:
+            return
+
+        # A loop of rejections (a misconfigured forwarder, say) sends at most
+        # a few notices an hour per person.
+        if not InboundEmailService._rejection_notice_allowed(agent):
+            logger.info(f"Agent email reply rejection notice rate-limited (user {agent.pk})")
+            return
+
+        reference = ticket.reference if ticket is not None else f"#{ticket_id or '?'}"
+        try:
+            InboundEmailService._send_rejection_notice(stored_email, reference, reason)
+        except Exception as exc:  # noqa: BLE001 - a failed notice must not fail the inbound record
+            logger.error(f"Failed to send agent reply rejection notice: {exc}")
+
+    @staticmethod
+    def _rejection_notice_allowed(agent) -> bool:
+        key = f"escalated:agent-reply-rejected:{agent._meta.label_lower}:{agent.pk}"
+        cache.add(key, 0, 3600)
+        try:
+            count = cache.incr(key)
+        except ValueError:
+            cache.set(key, 1, 3600)
+            count = 1
+        return count <= InboundEmailService.REJECTION_NOTICES_PER_HOUR
+
+    @staticmethod
+    def rejection_reason_text(reason: str) -> str:
+        """The sentence a rejection notice gives for a reason code."""
+        reasons = {
+            InboundEmailService.REJECT_SENDER_MISMATCH: _(
+                "it was sent from an address that does not match your account."
+            ),
+            InboundEmailService.REJECT_NOT_AUTHENTICATED: _(
+                "your mail server did not prove the message came from your domain "
+                "(DMARC, or SPF and DKIM, did not pass)."
+            ),
+            InboundEmailService.REJECT_AUTHENTICATION_NOT_CONFIGURED: _(
+                "sender checks for replies by email are not set up yet. An administrator needs to "
+                "finish the setup under Settings > Replies by Email."
+            ),
+            InboundEmailService.REJECT_DOMAIN_NOT_ALLOWED: _(
+                "replies by email are not accepted from your email domain."
+            ),
+            InboundEmailService.REJECT_NO_ACCESS: _("you no longer have access to this ticket."),
+            InboundEmailService.REJECT_TICKET_NOT_FOUND: _("the ticket no longer exists."),
+            InboundEmailService.REJECT_EMPTY_BODY: _("no new text was found above the quoted message."),
+        }
+        return reasons.get(reason, reason)
+
+    @staticmethod
+    def _send_rejection_notice(email: str, reference: str, reason: str):
+        """
+        Tell a staff member that their emailed reply did not post, and why.
+
+        Sent only to the address stored on their account, never to the From
+        address of the rejected message, and marked auto-generated so an
+        out-of-office responder does not answer it. It carries no signed
+        Reply-To, so replying to it cannot post on a ticket.
+        """
+        from django.core.mail import EmailMessage
+
+        subject = _("Your reply to %(reference)s did not post") % {"reference": reference}
+        intro = _("Your emailed reply to ticket %(reference)s did not post: %(reason)s") % {
+            "reference": reference,
+            "reason": InboundEmailService.rejection_reason_text(reason),
+        }
+        message = EmailMessage(
+            subject=subject,
+            body=render_to_string("escalated/emails/agent_reply_rejected.html", {"subject": subject, "intro": intro}),
+            from_email=getattr(settings, "DEFAULT_FROM_EMAIL", "support@escalated.dev"),
+            to=[email],
+            headers={"Auto-Submitted": "auto-generated"},
+        )
+        message.content_subtype = "html"
+        message.send()
+
+    @staticmethod
     def _find_ticket_by_reference(subject: str):
         """
         Search the email subject for a ticket reference pattern like [ESC-A1B2C3].
@@ -369,7 +771,8 @@ class InboundEmailService:
     @staticmethod
     def _add_reply(driver, ticket, user, message: InboundMessage):
         """Add a reply to an existing ticket."""
-        body = InboundEmailService._get_sanitized_body(message) or "(empty email body)"
+        strip = inbound_email_settings.strip_quoted_requester_replies()
+        body = InboundEmailService._get_sanitized_body(message, strip_quotes=strip) or "(empty email body)"
 
         reply_data = {
             "body": body,

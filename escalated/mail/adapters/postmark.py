@@ -3,6 +3,7 @@ import json
 import logging
 
 from escalated.conf import get_setting
+from escalated.mail import sender_authentication
 from escalated.mail.adapters.base import BaseAdapter
 from escalated.mail.inbound_message import InboundMessage
 
@@ -107,4 +108,20 @@ class PostmarkAdapter(BaseAdapter):
             references=references,
             headers=headers,
             attachments=attachments,
+            authentication=self.authentication(data.get("Headers")),
         )
+
+    @staticmethod
+    def authentication(headers) -> dict | None:
+        """
+        Sender authentication from the first Authentication-Results header in
+        Postmark's ``Headers`` list, which lists the message's headers top
+        first. Only that one is trusted: it is the one the receiving server
+        added, and later ones arrived with the message.
+        """
+        ordered = [
+            (str(header["Name"]), str(header["Value"]))
+            for header in (headers if isinstance(headers, list) else [])
+            if isinstance(header, dict) and header.get("Name") is not None and header.get("Value") is not None
+        ]
+        return sender_authentication.from_ordered_headers(ordered)
