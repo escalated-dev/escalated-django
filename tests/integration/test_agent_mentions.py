@@ -105,3 +105,18 @@ def test_the_mention_picker_has_the_laravel_route_name():
     from escalated.route_list import escalated_routes
 
     assert escalated_routes()["escalated.admin.agents.search"]["uri"].endswith("admin/agents/search/")
+
+
+def test_staff_who_cannot_see_the_ticket_are_not_notified(agent, alice, customer, mailoutbox, settings):
+    from tests.factories import DepartmentFactory
+
+    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department", "NOTIFICATION_CHANNELS": ["email"]}
+    outsider = UserFactory(username="olga", first_name="Olga", last_name="Other", email="olga@example.com")
+    DepartmentFactory().agents.add(outsider)
+    ticket = TicketFactory(requester=customer, department=agent.escalated_departments.first())
+
+    reply = ReplyFactory(ticket=ticket, author=agent, is_internal_note=True, body="@alice and @olga please look")
+
+    assert list(Mention.objects.filter(reply=reply).values_list("user_id", flat=True)) == [alice.pk]
+    assert not AgentNotification.objects.filter(user_id=outsider.pk).exists()
+    assert [m.to for m in mailoutbox] == [["alice@example.com"]]

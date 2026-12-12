@@ -41,9 +41,14 @@ def display_name(user):
 class MentionService:
     def process_mentions(self, reply):
         """Create mention records for the agents a reply mentions, and notify them."""
+        from escalated.permissions import can_view_ticket
+
         users = self.find_mentioned_users(reply.body)
         author_id = getattr(reply, "author_id", None)
         users = [u for u in users if author_id is None or str(u.pk) != str(author_id)]
+        # Only staff who can see the ticket: the notification carries its
+        # reference, subject and description.
+        users = [u for u in users if can_view_ticket(u, reply.ticket)]
         mentions = self._create_mentions(reply, users)
         self._notify_mentioned_users(reply, mentions)
         return mentions

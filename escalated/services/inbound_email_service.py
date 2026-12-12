@@ -231,12 +231,11 @@ class InboundEmailService:
         Returns:
             InboundEmail record with processing result.
         """
-        # Check for duplicate message_id
+        # Check for duplicate message_id. message_id is unique, so a provider
+        # redelivering a message that was rejected, ignored or failed must get
+        # the existing record rather than an IntegrityError on every retry.
         if message.message_id:
-            existing = InboundEmail.objects.filter(
-                message_id=message.message_id,
-                status=InboundEmail.Status.PROCESSED,
-            ).first()
+            existing = InboundEmail.objects.filter(message_id=message.message_id).first()
             if existing:
                 logger.info(f"Duplicate inbound email (message_id={message.message_id}), skipping")
                 return existing

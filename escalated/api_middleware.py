@@ -46,6 +46,10 @@ def authenticate_bearer(request, allow_mcp=False):
     if user is None:
         return JsonResponse({"message": "Token owner not found."}, status=401)
 
+    # A deactivated account keeps its rows; its tokens must stop working.
+    if getattr(user, "is_active", True) is False:
+        return JsonResponse({"message": "Token owner is inactive."}, status=401)
+
     api_token.last_used_at = timezone.now()
     api_token.last_used_ip = _get_client_ip(request)
     api_token.save(update_fields=["last_used_at", "last_used_ip", "updated_at"])
@@ -147,9 +151,18 @@ class ApiRateLimit:
         self.get_response = get_response
 
     def __call__(self, request):
-        return self.get_response(request)
+        response = self.get_response(request)
+        # Django calls process_view on a new-style middleware but never
+        # process_response, so count the request here. The MCP endpoint counts
+        # on the same key itself.
+        if getattr(request, "_escalated_rate_limit_checked", False) and not _is_mcp_endpoint(request):
+            response = self.process_response(request, response)
+        return response
 
     def process_view(self, request, view_func, view_args, view_kwargs):
+        if not _is_api_request(request):
+            return None
+        request._escalated_rate_limit_checked = True
         max_attempts = get_setting("API_RATE_LIMIT")
 
         # Determine rate-limit key (by token ID or IP)
@@ -179,9 +192,7 @@ class ApiRateLimit:
 
     def process_response(self, request, response):
         # Only add rate-limit headers to API responses
-        match = getattr(request, "resolver_match", None)
-        is_api = match is not None and "escalated_api" in match.namespaces
-        if not hasattr(request, "api_token") and not is_api:
+        if not _is_api_request(request):
             return response
 
         max_attempts = get_setting("API_RATE_LIMIT")
@@ -209,6 +220,19 @@ class ApiRateLimit:
         response["X-RateLimit-Remaining"] = str(remaining)
 
         return response
+
+
+def _is_api_request(request):
+    """A request the staff API rate limit covers: a bearer token was used, or an API route."""
+    if hasattr(request, "api_token"):
+        return True
+    match = getattr(request, "resolver_match", None)
+    return match is not None and "escalated_api" in match.namespaces
+
+
+def _is_mcp_endpoint(request):
+    match = getattr(request, "resolver_match", None)
+    return match is not None and match.url_name == "api_mcp"
 
 
 def _get_client_ip(request):

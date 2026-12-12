@@ -110,6 +110,15 @@ def test_answers_401_with_a_bearer_challenge_for_a_bad_or_expired_token(client, 
     assert response["WWW-Authenticate"] == 'Bearer realm="escalated"'
 
 
+def test_answers_401_for_a_token_whose_owner_was_deactivated(client, mcp_on, agent, token):
+    agent.is_active = False
+    agent.save(update_fields=["is_active"])
+
+    response = rpc(client, token, "ping")
+    assert response.status_code == 401
+    assert response["WWW-Authenticate"] == 'Bearer realm="escalated"'
+
+
 def test_refuses_a_token_whose_owner_is_not_an_agent(client, mcp_on):
     customer = UserFactory(username="customer")
 
