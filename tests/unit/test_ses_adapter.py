@@ -149,6 +149,8 @@ def test_rejects_a_notification_changed_after_signing():
         "https://sns.us-east-1.amazonaws.com.evil.test/cert.pem",
         "https://evil.test/cert.pem",
         "https://sns.us-east-1.amazonaws.com/cert.txt",
+        "https://user@sns.us-east-1.amazonaws.com/cert.pem",
+        "https://sns.us-east-1.amazonaws.com:8443/cert.pem",
     ],
 )
 def test_never_fetches_a_certificate_from_anywhere_but_sns(cert_url):
@@ -181,3 +183,30 @@ def test_caches_the_certificate():
 def test_still_rejects_a_topic_mismatch():
     with patch("escalated.mail.adapters.ses.requests.get", return_value=_Response()):
         assert _verify(_sign(_notification(TopicArn="arn:aws:sns:us-east-1:1:other"))) is False
+
+
+SUBSCRIBE_URL = "https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&Token=2336412f37"
+
+
+def test_confirms_a_subscription_without_following_redirects():
+    adapter = SESAdapter()
+    with patch("escalated.mail.adapters.ses.requests.get", return_value=_Response()) as get:
+        adapter._handle_subscription_confirmation({"SubscribeURL": SUBSCRIBE_URL, "TopicArn": TOPIC})
+    get.assert_called_once()
+    assert get.call_args.args[0] == SUBSCRIBE_URL
+    assert get.call_args.kwargs["allow_redirects"] is False
+    assert get.call_args.kwargs["timeout"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://user@sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription",
+        "https://sns.us-east-1.amazonaws.com:8443/?Action=ConfirmSubscription",
+        "http://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription",
+    ],
+)
+def test_never_visits_a_subscribe_url_off_sns(url):
+    with patch("escalated.mail.adapters.ses.requests.get", return_value=_Response()) as get:
+        SESAdapter()._handle_subscription_confirmation({"SubscribeURL": url, "TopicArn": TOPIC})
+    get.assert_not_called()

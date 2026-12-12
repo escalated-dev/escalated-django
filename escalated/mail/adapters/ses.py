@@ -270,20 +270,25 @@ class SESAdapter(BaseAdapter):
             return
 
         try:
-            import urllib.request
-
-            urllib.request.urlopen(subscribe_url, timeout=10)
-            logger.info(f"SNS subscription confirmed: {data.get('TopicArn', '')}")
+            # Only ever reached after verify_request checked the signature.
+            response = requests.get(subscribe_url, timeout=(5, 10), allow_redirects=False)
+            if response.status_code == 200:
+                logger.info(f"SNS subscription confirmed: {data.get('TopicArn', '')}")
+            else:
+                logger.error(f"Failed to confirm SNS subscription: HTTP {response.status_code}")
         except Exception as exc:
             logger.error(f"Failed to confirm SNS subscription: {exc}")
 
     @staticmethod
     def _is_valid_sns_url(url: str) -> bool:
-        """Validate that a URL points to a legitimate Amazon SNS endpoint."""
+        """Validate that a URL points to a legitimate Amazon SNS endpoint (https, no userinfo or port)."""
         try:
             parsed = urlparse(url)
             return bool(
-                parsed.scheme == "https" and re.match(r"^sns\.[a-z0-9-]+\.amazonaws\.com$", parsed.hostname or "")
+                parsed.scheme == "https"
+                and "@" not in parsed.netloc
+                and parsed.port is None
+                and re.fullmatch(r"sns\.[a-z0-9-]+\.amazonaws\.com", parsed.netloc)
             )
         except Exception:
             return False
