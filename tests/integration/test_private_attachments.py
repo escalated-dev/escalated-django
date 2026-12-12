@@ -203,6 +203,22 @@ class TestBearerTokens:
         response = Client().get(link(attachment), HTTP_AUTHORIZATION=f"Bearer {plain}")
         assert response.status_code == 200, response.content
 
+    def test_an_mcp_token_is_refused(self):
+        agent = make_agent()
+        attachment = attach(TicketFactory())
+        plain = ApiToken.create_token(agent, "MCP: Test", ["agent"], None, kind="mcp")["plain_text_token"]
+        response = Client().get(link(attachment), HTTP_AUTHORIZATION=f"Bearer {plain}")
+        assert response.status_code == 403
+
+    def test_a_deactivated_owners_token_is_refused(self):
+        requester = UserFactory()
+        attachment = attach(TicketFactory(requester=requester))
+        plain = ApiToken.create_token(requester, "mobile")["plain_text_token"]
+        requester.is_active = False
+        requester.save(update_fields=["is_active"])
+        response = Client().get(link(attachment), HTTP_AUTHORIZATION=f"Bearer {plain}")
+        assert response.status_code == 401
+
     def test_an_invalid_bearer_token_never_falls_back_to_the_session(self):
         attachment = attach(TicketFactory())
         response = client_for(make_agent()).get(link(attachment), HTTP_AUTHORIZATION="Bearer nope")

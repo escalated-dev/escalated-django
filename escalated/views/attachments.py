@@ -44,6 +44,8 @@ def _bearer_user(request):
     user = api_token.tokenable
     if user is None:
         return None, JsonResponse({"message": "Token owner not found."}, status=401)
+    if getattr(user, "is_active", True) is False:
+        return None, JsonResponse({"message": "Token owner is inactive."}, status=401)
     api_token.last_used_at = timezone.now()
     api_token.save(update_fields=["last_used_at", "updated_at"])
     return user, None
