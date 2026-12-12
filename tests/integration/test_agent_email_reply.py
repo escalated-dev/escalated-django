@@ -158,6 +158,17 @@ class TestRejections:
         assert rejection_notices_to("attacker@evil.test") == []
         assert reply_mails_to("sam@customer.test") == []
 
+    def test_a_redelivered_rejected_message_is_not_processed_twice(self, ticket, agent):
+        message = agent_email(agent_address(ticket, agent), from_email="attacker@evil.test")
+        first = process(message)
+
+        again = process(message)
+
+        assert again.pk == first.pk
+        assert again.status == InboundEmail.Status.REJECTED
+        assert InboundEmail.objects.count() == 1
+        assert len(rejection_notices_to("dana@example.com")) == 1
+
     def test_the_notice_is_auto_generated_and_has_no_reply_to(self, ticket, agent):
         process(agent_email(agent_address(ticket, agent), from_email="attacker@evil.test"))
 
