@@ -1,7 +1,17 @@
+import base64
+import binascii
+import hashlib
 import json
 import logging
 import re
 from urllib.parse import urlparse
+
+import requests
+from cryptography import x509
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding
+from django.core.cache import cache
 
 from escalated.conf import get_setting
 from escalated.mail import sender_authentication
@@ -9,6 +19,17 @@ from escalated.mail.adapters.base import BaseAdapter
 from escalated.mail.inbound_message import InboundMessage
 
 logger = logging.getLogger("escalated")
+
+# The fields SNS signs, in order, per message type. Subject is signed only
+# when the notification has one.
+_SIGNED_FIELDS = {
+    "Notification": ("Message", "MessageId", "Subject", "Timestamp", "TopicArn", "Type"),
+    "SubscriptionConfirmation": ("Message", "MessageId", "SubscribeURL", "Timestamp", "Token", "TopicArn", "Type"),
+    "UnsubscribeConfirmation": ("Message", "MessageId", "SubscribeURL", "Timestamp", "Token", "TopicArn", "Type"),
+}
+_OPTIONAL_SIGNED_FIELDS = ("Subject",)
+_SIGNATURE_HASHES = {"1": hashes.SHA1, "2": hashes.SHA256}
+_CERT_CACHE_SECONDS = 3600
 
 
 class SESAdapter(BaseAdapter):
@@ -35,12 +56,12 @@ class SESAdapter(BaseAdapter):
 
     def verify_request(self, request) -> bool:
         """
-        Verify the SNS notification by checking the Topic ARN.
+        Verify the SNS message: the Topic ARN must be the configured one and
+        the signature must check out against Amazon's signing certificate.
 
-        For production use, full SNS signature verification (using the
-        signing certificate) is recommended. This implementation validates
-        the Topic ARN as a basic check and logs a warning about full
-        verification.
+        The topic ARN is not a secret, and agent replies by email trust the
+        SES receipt verdicts in the notification, so an unsigned or wrongly
+        signed message is always refused.
         """
         try:
             data = json.loads(request.body)
@@ -69,18 +90,85 @@ class SESAdapter(BaseAdapter):
             logger.warning(f"SES adapter: unexpected SNS message type: {message_type}")
             return False
 
-        # Validate SigningCertURL is from a legitimate AWS SNS endpoint
-        signing_cert_url = data.get("SigningCertURL") or data.get("SigningCertUrl")
-        if signing_cert_url:
-            parsed_cert_url = urlparse(signing_cert_url)
-            if parsed_cert_url.scheme != "https" or not re.match(
-                r"^sns\.[a-z0-9-]+\.amazonaws\.com$",
-                parsed_cert_url.hostname or "",
-            ):
-                logger.warning(f"SES adapter: invalid SigningCertURL: {signing_cert_url}")
-                return False
+        if not self._verify_signature(data):
+            logger.warning("SES adapter: SNS signature verification failed")
+            return False
 
         return True
+
+    def _verify_signature(self, data: dict) -> bool:
+        """Check the SNS signature (SignatureVersion 1 is SHA1, 2 is SHA256)."""
+        signing_cert_url = data.get("SigningCertURL") or data.get("SigningCertUrl")
+        if not isinstance(signing_cert_url, str) or not self._is_valid_cert_url(signing_cert_url):
+            logger.warning(f"SES adapter: missing or invalid SigningCertURL: {signing_cert_url!r}")
+            return False
+
+        hash_class = _SIGNATURE_HASHES.get(str(data.get("SignatureVersion", "")))
+        if hash_class is None:
+            return False
+
+        try:
+            signature = base64.b64decode(str(data.get("Signature") or ""), validate=True)
+        except (binascii.Error, ValueError):
+            return False
+        if not signature:
+            return False
+
+        string_to_sign = self._string_to_sign(data)
+        if string_to_sign is None:
+            return False
+
+        certificate = self._signing_certificate(signing_cert_url)
+        if certificate is None:
+            return False
+
+        try:
+            certificate.public_key().verify(signature, string_to_sign, padding.PKCS1v15(), hash_class())
+        except (InvalidSignature, TypeError, ValueError):
+            return False
+        return True
+
+    @staticmethod
+    def _string_to_sign(data: dict) -> bytes | None:
+        fields = _SIGNED_FIELDS.get(data.get("Type", ""))
+        if fields is None:
+            return None
+        parts = []
+        for field in fields:
+            value = data.get(field)
+            if value is None:
+                if field in _OPTIONAL_SIGNED_FIELDS:
+                    continue
+                return None
+            parts.append(f"{field}\n{value}\n")
+        return "".join(parts).encode("utf-8")
+
+    @staticmethod
+    def _signing_certificate(url: str):
+        """Amazon's signing certificate, fetched without following redirects and cached."""
+        cache_key = "escalated:sns-cert:" + hashlib.sha256(url.encode("utf-8")).hexdigest()
+        pem = cache.get(cache_key)
+        if pem is None:
+            try:
+                response = requests.get(url, timeout=(5, 10), allow_redirects=False)
+            except Exception as exc:
+                logger.warning(f"SES adapter: could not fetch the SNS signing certificate: {exc}")
+                return None
+            if response.status_code != 200:
+                logger.warning(f"SES adapter: SNS signing certificate answered HTTP {response.status_code}")
+                return None
+            pem = response.content
+        try:
+            certificate = x509.load_pem_x509_certificate(pem)
+        except (TypeError, ValueError):
+            logger.warning("SES adapter: SNS signing certificate is not a PEM certificate")
+            return None
+        cache.set(cache_key, pem, _CERT_CACHE_SECONDS)
+        return certificate
+
+    @classmethod
+    def _is_valid_cert_url(cls, url: str) -> bool:
+        return cls._is_valid_sns_url(url) and urlparse(url).path.endswith(".pem")
 
     def parse_request(self, request) -> InboundMessage:
         """Parse an SNS notification containing an SES inbound email."""
