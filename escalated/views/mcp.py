@@ -105,8 +105,9 @@ def _rate_limited(request):
     """
     The staff API's per-token limit: API_RATE_LIMIT requests a minute, on the
     same cache key as ApiRateLimit (escalated_api:<token id>), so MCP and REST
-    calls with one token share one budget. Counted here: ApiRateLimit only
-    checks in process_view, and Django never calls its process_response.
+    calls with one token share one budget. Counted here whether or not the
+    host installed ApiRateLimit, which skips this endpoint so it is not
+    counted twice.
     """
     maximum = get_setting("API_RATE_LIMIT")
     key = f"escalated_api:{request.api_token.pk}"
