@@ -36,7 +36,7 @@ REWRITE_TASKS = {
 
 def fence(text):
     """Untrusted text cannot open or close the blocks that mark it as data."""
-    return re.sub(r"<(/?)\s*(ticket|draft)\b", r"[\1\2", str(text), flags=re.IGNORECASE)
+    return re.sub(r"<\s*(/?)\s*(ticket|draft)\b", r"[\1\2", str(text), flags=re.IGNORECASE)
 
 
 def system(task):
