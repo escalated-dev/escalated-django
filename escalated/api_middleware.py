@@ -46,6 +46,10 @@ def authenticate_bearer(request, allow_mcp=False):
     if user is None:
         return JsonResponse({"message": "Token owner not found."}, status=401)
 
+    # A deactivated account keeps its rows; its tokens must stop working.
+    if getattr(user, "is_active", True) is False:
+        return JsonResponse({"message": "Token owner is inactive."}, status=401)
+
     api_token.last_used_at = timezone.now()
     api_token.last_used_ip = _get_client_ip(request)
     api_token.save(update_fields=["last_used_at", "last_used_ip", "updated_at"])

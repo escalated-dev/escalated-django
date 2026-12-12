@@ -91,6 +91,22 @@ class TestAuthenticateApiToken:
         data = json.loads(response.content)
         assert data["message"] == "Token has expired."
 
+    def test_token_of_a_deactivated_user_returns_401(self, rf):
+        user = UserFactory(username="inactive_mw")
+        DepartmentFactory().agents.add(user)
+        result = ApiToken.create_token(user, "Inactive")
+        user.is_active = False
+        user.save(update_fields=["is_active"])
+
+        auth, _ = _make_middleware_pair()
+        request = rf.get("/api/test/", HTTP_AUTHORIZATION=f"Bearer {result['plain_text_token']}")
+
+        response = auth.process_view(request, None, [], {})
+        assert response is not None
+        assert response.status_code == 401
+        result["token"].refresh_from_db()
+        assert result["token"].last_used_at is None
+
     def test_valid_token_sets_user_and_returns_none(self, rf):
         user = UserFactory(username="valid_mw")
         department = DepartmentFactory()
