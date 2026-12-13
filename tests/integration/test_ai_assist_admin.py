@@ -336,9 +336,10 @@ def test_reports_the_provider_error_from_a_test(client, admin, provider):
 def test_declines_a_provider_response_above_the_byte_limit(client, admin, provider, monkeypatch):
     from escalated.services.ai import drivers
 
-    monkeypatch.setattr(drivers, "MAX_RESPONSE_BYTES", 8, raising=False)
+    monkeypatch.setattr(drivers, "MAX_RESPONSE_BYTES", 8)
     provider.answers = [FakeResponse({"data": []})]
-    response = send(client, "post", reverse("escalated:admin_settings_ai_models"), {"connection_id": make_connection().pk})
+    connection = make_connection()
+    response = send(client, "post", reverse("escalated:admin_settings_ai_models"), {"connection_id": connection.pk})
     assert response.status_code == 422
     assert "size limit" in response.json()["message"]
 
