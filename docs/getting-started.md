@@ -2,6 +2,7 @@
 
 ## Requirements
 
+- `@escalated-dev/escalated` 0.12.14 or later for the shared agent and admin pages
 - Python 3.10+
 - Django 5.2+
 - Node.js 18+ (for frontend assets)
