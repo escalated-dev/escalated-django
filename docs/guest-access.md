@@ -3,7 +3,7 @@
 Guest ticket creation, widget live chat and ticket lookup require proof that the
 guest can read the mailbox they give. This is the same contract as
 escalated-laravel's `docs/guest-access.md`, and the shared frontend
-(`@escalated-dev/escalated` 0.12.3 or later) already implements the client side:
+(`@escalated-dev/escalated` 0.12.14 or later) already implements the client side:
 `Guest/Create` asks for a code and offers a lookup, and the widget does the same
 when `/widget/config` says `guest_verification_required: true`.
 
