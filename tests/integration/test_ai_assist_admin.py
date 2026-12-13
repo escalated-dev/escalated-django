@@ -333,6 +333,16 @@ def test_reports_the_provider_error_from_a_test(client, admin, provider):
     }
 
 
+def test_declines_a_provider_response_above_the_byte_limit(client, admin, provider, monkeypatch):
+    from escalated.services.ai import drivers
+
+    monkeypatch.setattr(drivers, "MAX_RESPONSE_BYTES", 8, raising=False)
+    provider.answers = [FakeResponse({"data": []})]
+    response = send(client, "post", reverse("escalated:admin_settings_ai_models"), {"connection_id": make_connection().pk})
+    assert response.status_code == 422
+    assert "size limit" in response.json()["message"]
+
+
 def test_fetches_the_model_list_from_either_driver(client, admin, provider):
     provider.answers = [
         FakeResponse({"data": [{"id": "gpt-b"}, {"id": "gpt-a"}, {"id": "gpt-a"}, {"id": "gpt-10"}, {"id": "gpt-9"}]}),

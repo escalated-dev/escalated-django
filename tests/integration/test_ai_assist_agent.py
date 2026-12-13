@@ -35,6 +35,12 @@ class FakeResponse:
             raise ValueError("no JSON")
         return self._data
 
+    def iter_content(self, chunk_size):
+        yield self.text.encode("utf-8")
+
+    def close(self):
+        pass
+
 
 def openai_answer(text="Hello from the model"):
     return FakeResponse(
@@ -53,7 +59,7 @@ class Provider:
         self.answers = list(answers) or [openai_answer()]
         self.calls = []
 
-    def __call__(self, method, url, json=None, headers=None, timeout=None, allow_redirects=True):
+    def __call__(self, method, url, json=None, headers=None, timeout=None, allow_redirects=True, stream=False):
         self.calls.append(
             {"method": method, "url": url, "json": json, "headers": headers, "allow_redirects": allow_redirects}
         )
