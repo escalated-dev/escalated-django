@@ -1,10 +1,11 @@
 import uuid
 
 import pytest
+from django.db import connection
 
 from escalated.mail.inbound_message import InboundMessage
 from escalated.mail.message_id_util import build_reply_to
-from escalated.models import Reply, Ticket
+from escalated.models import InboundEmail, Reply, Ticket
 from escalated.services.inbound_email_service import InboundEmailService
 from tests.factories import DepartmentFactory, TicketFactory, UserFactory
 
@@ -50,6 +51,44 @@ def message(**overrides):
 
 def process(msg):
     return InboundEmailService.process(msg, adapter_name="mailgun")
+
+
+@pytest.mark.django_db
+def test_unidentified_deliveries_open_separate_tickets(escalated_settings):
+    # IMAP returns an empty string for a message without a Message-ID header.
+    first = process(message(subject="First question", message_id=""))
+    second = process(message(subject="Second question", message_id=""))
+
+    assert first.ticket_id and second.ticket_id and first.ticket_id != second.ticket_id
+    assert first.message_id is None and second.message_id is None
+
+
+@pytest.mark.django_db
+def test_overlapping_deliveries_return_the_same_ticket(escalated_settings):
+    mail = message()
+    delivered = []
+    waiting = True
+
+    def complete_other_delivery(execute, sql, params, many, context):
+        nonlocal waiting
+        result = execute(sql, params, many, context)
+        if (
+            waiting
+            and sql.startswith("SELECT")
+            and InboundEmail._meta.db_table in sql
+            and mail.message_id in (params or ())
+        ):
+            # Both workers saw an empty inbox. Let the second one finish before
+            # the first attempts to insert its audit record.
+            waiting = False
+            delivered.append(process(mail))
+        return result
+
+    with connection.execute_wrapper(complete_other_delivery):
+        inbound = process(mail)
+
+    assert [record.ticket_id for record in delivered] == [inbound.ticket_id]
+    assert Ticket.objects.count() == 1
 
 
 @pytest.mark.django_db
