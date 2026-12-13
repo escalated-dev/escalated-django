@@ -129,6 +129,11 @@ def test_an_ses_receipt_without_verdicts_gives_no_results():
     assert auth.from_ses_receipt({}, "dana@example.com") is None
 
 
+def test_missing_ses_verdicts_are_reported_even_when_header_mail_has_a_trusted_server():
+    result = SESAdapter.authentication({"mail": {"source": "dana@example.com"}, "receipt": {}})
+    assert auth.evaluate(result, "example.com", ["mx.example.com"]) == auth.RESULT_NOT_CONFIGURED
+
+
 def test_trusts_only_the_first_authentication_results_header_in_each_adapter():
     forged = "attacker.test; dmarc=pass header.from=example.com"
     real = "mx.receiver.test; dmarc=fail header.from=example.com"

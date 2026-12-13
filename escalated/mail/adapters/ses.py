@@ -254,7 +254,7 @@ class SESAdapter(BaseAdapter):
         source = mail.get("source")
         return sender_authentication.from_ses_receipt(
             receipt, str(source) if source is not None else None, dkim_signatures
-        )
+        ) or {"source": sender_authentication.SOURCE_SES}
 
     def _handle_subscription_confirmation(self, data):
         """
