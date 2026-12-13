@@ -84,13 +84,14 @@ def test_nobody_is_notified_of_their_own_mention_customers_or_unknown_names(clie
     assert Mention.objects.count() == 0
 
 
-def test_the_mention_picker_lists_agents_by_name_or_email(client, admin_user, agent, alice, bob, customer):
-    client.force_login(admin_user)
+def test_the_mention_picker_lists_agents_by_name_or_email(client, agent, alice, bob, customer):
+    admin = UserFactory(username="admin", first_name="Desk", last_name="Admin", is_staff=True, is_superuser=True)
+    client.force_login(admin)
     url = reverse("escalated:admin_agents_search")
     response = client.get(url, {"q": "bob"}, **JSON)
     assert response.status_code == 200
     assert response.json() == [{"id": bob.pk, "name": "Bob Smith", "email": "bob@example.com"}]
-    # No agent, admin or Faker-generated name contains "zq".
+    # None of the named users matches this search.
     assert client.get(url, {"q": "zq"}, **JSON).json() == []
     assert client.get(url, {"q": ""}, **JSON).json() == []
 

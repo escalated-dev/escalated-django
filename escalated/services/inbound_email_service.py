@@ -231,28 +231,26 @@ class InboundEmailService:
         Returns:
             InboundEmail record with processing result.
         """
-        # Check for duplicate message_id. message_id is unique, so a provider
-        # redelivering a message that was rejected, ignored or failed must get
-        # the existing record rather than an IntegrityError on every retry.
-        if message.message_id:
-            existing = InboundEmail.objects.filter(message_id=message.message_id).first()
-            if existing:
-                logger.info(f"Duplicate inbound email (message_id={message.message_id}), skipping")
-                return existing
-
-        # Create the InboundEmail log record
-        inbound = InboundEmail.objects.create(
-            message_id=message.message_id,
-            from_email=message.from_email,
-            from_name=message.from_name,
-            to_email=message.to_email,
-            subject=message.subject,
-            body_text=message.body_text,
-            body_html=InboundEmailService._sanitize_html(message.body_html),
-            raw_headers="\n".join(f"{k}: {v}" for k, v in message.headers.items()) if message.headers else None,
-            adapter=adapter_name,
-            status=InboundEmail.Status.PENDING,
-        )
+        fields = {
+            "from_email": message.from_email,
+            "from_name": message.from_name,
+            "to_email": message.to_email,
+            "subject": message.subject,
+            "body_text": message.body_text,
+            "body_html": InboundEmailService._sanitize_html(message.body_html),
+            "raw_headers": "\n".join(f"{k}: {v}" for k, v in message.headers.items()) if message.headers else None,
+            "adapter": adapter_name,
+            "status": InboundEmail.Status.PENDING,
+        }
+        if message.message_id and message.message_id.strip():
+            # The unique constraint resolves simultaneous arrivals. Only the
+            # worker that created the receipt processes the message.
+            inbound, created = InboundEmail.objects.get_or_create(message_id=message.message_id, defaults=fields)
+            if not created:
+                logger.info("Skipping duplicate inbound email (message_id=%s)", message.message_id)
+                return inbound
+        else:
+            inbound = InboundEmail.objects.create(message_id=None, **fields)
 
         try:
             # A reply sent to a staff member's own Reply-To. Handled completely

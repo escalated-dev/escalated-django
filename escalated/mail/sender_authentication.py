@@ -171,7 +171,10 @@ def evaluate(authentication: dict | None, from_domain: str, trusted_authserv_ids
     (equal, or a subdomain of it).
     """
     trusted = list(trusted_authserv_ids or [])
-    if (authentication or {}).get("source") != SOURCE_SES:
+    if authentication and authentication.get("source") == SOURCE_SES:
+        if all(authentication.get(method) is None for method in ("spf", "dkim", "dmarc")):
+            return RESULT_NOT_CONFIGURED
+    else:
         if not trusted:
             return RESULT_NOT_CONFIGURED
         if authentication is None or str(authentication.get("authserv_id") or "").lower() not in trusted:

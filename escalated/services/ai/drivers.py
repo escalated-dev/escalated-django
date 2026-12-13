@@ -8,6 +8,7 @@ API key never appears in an error message.
 """
 
 import hashlib
+import json
 import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -19,6 +20,7 @@ from django.core.cache import cache
 from escalated.services.ai import settings as ai_settings
 
 CONNECT_TIMEOUT = 10
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 TEMPERATURE_MEMORY_SECONDS = 86400
 LENGTH_MESSAGE = (
     'The model used up the output token limit before answering. Raise "Max output tokens" in AI assist settings.'
@@ -96,6 +98,15 @@ def _dig(data, *path):
     return data
 
 
+@dataclass(frozen=True)
+class ProviderResponse:
+    status_code: int
+    text: str
+
+    def json(self):
+        return json.loads(self.text)
+
+
 class HttpDriver:
     """The parts both drivers share: the HTTP call, timeouts and error text."""
 
@@ -115,14 +126,24 @@ class HttpDriver:
         """
         headers = {"Accept": "application/json", "Content-Type": "application/json", **self.headers(connection)}
         try:
-            return requests.request(
+            response = requests.request(
                 method,
                 url,
                 json=body if method != "GET" else None,
                 headers=headers,
                 timeout=(CONNECT_TIMEOUT, timeout_seconds()),
                 allow_redirects=False,
+                stream=True,
             )
+            try:
+                content = bytearray()
+                for chunk in response.iter_content(chunk_size=64 * 1024):
+                    if len(content) + len(chunk) > MAX_RESPONSE_BYTES:
+                        raise AiProviderError("The provider response exceeded the size limit.")
+                    content.extend(chunk)
+                return ProviderResponse(response.status_code, content.decode("utf-8-sig", errors="replace"))
+            finally:
+                response.close()
         except requests.exceptions.Timeout:
             message = f"The provider did not answer within {timeout_seconds()} seconds."
             raise AiProviderError(self.clean(connection, message)) from None
