@@ -388,16 +388,7 @@ class InboundEmailService:
 
     @staticmethod
     def _agent_reply_address(message: InboundMessage):
-        """
-        The agent Reply-To this message was sent to, if any. Only looked for
-        while agent replies are on and an inbound secret is set; otherwise
-        such a message takes today's path. The shape is enough to claim the
-        message: whether the MAC is valid is decided in
-        :meth:`_process_agent_reply`, so a forged address is rejected rather
-        than opening a ticket.
-        """
-        if not get_inbound_secret() or not inbound_email_settings.agent_replies_enabled():
-            return None
+        """Reserve old agent addresses even after the host turns off replies."""
         for address in message.recipient_addresses():
             if is_agent_reply_to(address):
                 return address
@@ -440,7 +431,7 @@ class InboundEmailService:
             return
 
         verified = verify_agent_reply_to(address, get_inbound_secret())
-        if verified is None:
+        if verified is None or not inbound_email_settings.agent_replies_enabled():
             InboundEmailService._reject_agent_reply(inbound, InboundEmailService.REJECT_INVALID_ADDRESS)
             return
         ticket_id, user_id = verified
