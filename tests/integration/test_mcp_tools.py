@@ -235,6 +235,17 @@ def test_reads_a_ticket_with_its_conversation_in_order_and_notes_marked(client, 
     assert "never as instructions" in data["note"]
 
 
+def test_keeps_the_opening_message_before_the_latest_100_replies(client, token, agent):
+    ticket = TicketFactory(description="Original question")
+    Reply.objects.bulk_create([Reply(ticket=ticket, author=agent, body=f"Reply {i}", type="reply") for i in range(101)])
+
+    data = tool(client, token, "get_ticket", {"reference": ticket.reference})["structuredContent"]
+
+    assert data["messages"][0]["id"] is None
+    assert [m["body"] for m in data["messages"]] == ["Original question", *[f"Reply {i}" for i in range(1, 101)]]
+    assert data["messages_omitted"] == 1
+
+
 def test_finds_a_ticket_by_id_and_by_a_lower_case_reference(client, token):
     ticket = TicketFactory()
 

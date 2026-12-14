@@ -53,7 +53,7 @@ def detail(ticket, request=None):
     latest.reverse()
 
     messages = []
-    if total <= MAX_MESSAGES and str(ticket.description or "").strip():
+    if str(ticket.description or "").strip():
         messages.append(
             {
                 "id": None,
