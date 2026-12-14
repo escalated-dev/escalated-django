@@ -490,23 +490,25 @@ class TestBody:
 
 @pytest.mark.django_db
 class TestSwitch:
-    def test_takes_todays_path_for_an_agent_address_while_the_feature_is_off(self, settings, ticket, agent):
+    def test_reserves_agent_addresses_while_the_feature_is_off(self, settings, ticket, agent):
         configure(settings, ENABLED=False)
 
         inbound = process(agent_email(agent_address(ticket, agent)))
 
-        # Exactly as before this feature: an unrecognised address opens a ticket.
-        assert inbound.status == InboundEmail.Status.PROCESSED
-        assert Ticket.objects.count() == 2
+        assert inbound.status == InboundEmail.Status.REJECTED
+        assert inbound.error_message == InboundEmailService.REJECT_INVALID_ADDRESS
+        assert Ticket.objects.count() == 1
         assert Reply.objects.filter(ticket=ticket).count() == 0
 
-    def test_takes_todays_path_without_an_inbound_secret(self, settings, ticket, agent):
+    def test_reserves_agent_addresses_without_an_inbound_secret(self, settings, ticket, agent):
         settings.ESCALATED = {**settings.ESCALATED, "EMAIL_INBOUND_SECRET": ""}
 
         inbound = process(agent_email(agent_address(ticket, agent)))
 
-        assert inbound.status == InboundEmail.Status.PROCESSED
-        assert Ticket.objects.count() == 2
+        assert inbound.status == InboundEmail.Status.REJECTED
+        assert inbound.error_message == InboundEmailService.REJECT_INVALID_ADDRESS
+        assert Ticket.objects.count() == 1
+        assert Reply.objects.count() == 0
 
     def test_lets_the_admin_setting_switch_agent_replies_on_over_config(self, settings, ticket, agent):
         configure(settings, ENABLED=False)
