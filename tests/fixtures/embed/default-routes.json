@@ -4202,6 +4202,124 @@
   "kwargs": {}
  },
  {
+  "path": "support/agent/connect-extension",
+  "name": "escalated:agent_extension_connect",
+  "layers": [
+   "escalated/views/browser_extension.py:wrapped",
+   "escalated/views/browser_extension.py:checked",
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.browser_extension.connect"
+  ],
+  "group": "agent",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/agent/connect-extension/approve",
+  "name": "escalated:agent_extension_approve",
+  "layers": [
+   "escalated/views/browser_extension.py:wrapped",
+   "escalated/views/browser_extension.py:checked",
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.browser_extension.connect"
+  ],
+  "group": "agent",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {
+   "decision": "approve"
+  }
+ },
+ {
+  "path": "support/agent/connect-extension/deny",
+  "name": "escalated:agent_extension_deny",
+  "layers": [
+   "escalated/views/browser_extension.py:wrapped",
+   "escalated/views/browser_extension.py:checked",
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated.views.browser_extension.connect"
+  ],
+  "group": "agent",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {
+   "decision": "deny"
+  }
+ },
+ {
+  "path": "support/agent/browser-extensions",
+  "name": "escalated:agent_extensions",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/views/browser_extension.py:wrapped",
+   "escalated.views.browser_extension.tokens"
+  ],
+  "group": "agent",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/agent/browser-extensions/<int:token_id>",
+  "name": "escalated:agent_extension_destroy",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/views/browser_extension.py:wrapped",
+   "escalated.views.browser_extension.tokens"
+  ],
+  "group": "agent",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/api/v1/meta",
+  "name": "escalated:escalated_api:meta",
+  "layers": [
+   "escalated/ticket_access.py:scoped",
+   "escalated/views/browser_extension.py:wrapped",
+   "escalated.views.browser_extension.meta"
+  ],
+  "group": null,
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/api/v1/auth/exchange",
+  "name": "escalated:escalated_api:auth_exchange",
+  "layers": [
+   "escalated/ticket_access.py:scoped",
+   "escalated/views/browser_extension.py:wrapped",
+   "escalated.views.browser_extension.exchange"
+  ],
+  "group": null,
+  "accepts": [],
+  "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
+  "path": "support/api/v1/auth/revoke",
+  "name": "escalated:escalated_api:auth_revoke",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/views/browser_extension.py:wrapped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.browser_extension.revoke"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
   "path": "support/api/v1/auth/validate/",
   "name": "escalated:escalated_api:auth_validate",
   "layers": [
@@ -4648,6 +4766,47 @@
   "group": "api",
   "accepts": [],
   "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/support/api/v1/meta",
+  "name": "escalated:escalated_api_legacy:meta",
+  "layers": [
+   "escalated/ticket_access.py:scoped",
+   "escalated/views/browser_extension.py:wrapped",
+   "escalated.views.browser_extension.meta"
+  ],
+  "group": null,
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/support/api/v1/auth/exchange",
+  "name": "escalated:escalated_api_legacy:auth_exchange",
+  "layers": [
+   "escalated/ticket_access.py:scoped",
+   "escalated/views/browser_extension.py:wrapped",
+   "escalated.views.browser_extension.exchange"
+  ],
+  "group": null,
+  "accepts": [],
+  "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
+  "path": "support/support/api/v1/auth/revoke",
+  "name": "escalated:escalated_api_legacy:auth_revoke",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/views/browser_extension.py:wrapped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.browser_extension.revoke"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": true,
   "kwargs": {}
  },
  {

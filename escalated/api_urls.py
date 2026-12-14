@@ -8,12 +8,15 @@ Authentication and rate limiting are handled by middleware.
 
 from escalated.access import guard_patterns
 from escalated.ticket_access import path
-from escalated.views import admin_api_tokens, api, api_auth, mobile_guest
+from escalated.views import admin_api_tokens, api, api_auth, browser_extension, mobile_guest
 
 app_name = "escalated_api"
 
 # API v1 routes (mounted under API_PREFIX by the consumer project)
 api_patterns = [
+    path("meta", browser_extension.meta, name="meta"),
+    path("auth/exchange", browser_extension.exchange, name="auth_exchange"),
+    path("auth/revoke", browser_extension.revoke, name="auth_revoke"),
     # Auth
     path("auth/validate/", api.auth_validate, name="auth_validate"),
     path("auth/login/", api_auth.api_auth_login, name="auth_login"),
@@ -98,7 +101,7 @@ guard_patterns(
         p
         for p in api_patterns
         if not (p.name or "").startswith("mobile_guest_")
-        and p.name not in ("auth_login", "auth_register", "auth_logout", "auth_refresh")
+        and p.name not in ("auth_login", "auth_register", "auth_logout", "auth_refresh", "meta", "auth_exchange")
     ],
     "api",
     prefix="api:",

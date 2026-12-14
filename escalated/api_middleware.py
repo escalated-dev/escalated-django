@@ -216,6 +216,9 @@ class ApiRateLimit:
                 current = 1
 
         remaining = max(0, max_attempts - current)
+        # Report the tighter quota when the endpoint also enforces its own limit.
+        if hasattr(request, "_extension_quota") and request._extension_quota[1] <= remaining:
+            return response
         response["X-RateLimit-Limit"] = str(max_attempts)
         response["X-RateLimit-Remaining"] = str(remaining)
 
