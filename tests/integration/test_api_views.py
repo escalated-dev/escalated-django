@@ -576,6 +576,18 @@ class TestApiTicketPriority:
 
 @pytest.mark.django_db
 class TestApiTicketAssign:
+    def test_assign_respects_host_update_policy(self, rf, monkeypatch):
+        user = UserFactory()
+        DepartmentFactory().agents.add(user)
+        token = ApiTokenFactory(user=user)
+        ticket = TicketFactory()
+        monkeypatch.setattr("escalated.permissions.can_update_ticket", lambda user, ticket: False)
+        request = _api_post(rf, f"/api/tickets/{ticket.reference}/assign/", user, token, {"agent_id": user.pk})
+        response = api.ticket_assign(request, ticket.reference)
+        assert response.status_code == 403
+        ticket.refresh_from_db()
+        assert ticket.assigned_to_id is None
+
     @patch("escalated.views.api.TicketService")
     def test_ticket_assign_success(self, MockService, rf):
         user = UserFactory(username="assign_user")

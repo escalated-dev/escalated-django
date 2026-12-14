@@ -491,6 +491,18 @@ def test_refuses_ticket_updates_when_the_admin_turns_them_off(client, token):
     assert ticket.priority == "low"
 
 
+def test_checks_host_close_policy_with_roles_off(client, token, monkeypatch):
+    monkeypatch.setattr("escalated.permissions.can_close_ticket", lambda user, ticket: False)
+    ticket = TicketFactory(status="open")
+    result = tool(
+        client, token, "update_ticket", {"reference": ticket.reference, "status": "resolved", "assign_to_me": True}
+    )
+    assert result["isError"] is True
+    ticket.refresh_from_db()
+    assert ticket.status == "open"
+    assert ticket.assigned_to_id is None
+
+
 def test_needs_ticket_close_to_resolve_and_ticket_assign_to_take_a_ticket(client, token, agent, settings):
     only_permissions(settings, agent, ["ticket.view", "ticket.edit"])
     ticket = TicketFactory(status="open")

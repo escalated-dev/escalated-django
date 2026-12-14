@@ -492,7 +492,7 @@ class UpdateTicket(Tool):
         return "ticket.edit" in granted or "ticket.assign" in granted
 
     def handle(self, arguments, user, request=None):
-        from escalated.permissions import can_update_ticket
+        from escalated.permissions import can_close_ticket, can_update_ticket
         from escalated.services.ticket_service import TicketService
 
         status = arguments.get("status")
@@ -504,6 +504,8 @@ class UpdateTicket(Tool):
         ticket = self.find_ticket(arguments["reference"], user)
         if not can_update_ticket(user, ticket):
             raise ToolError(f"You may not change ticket {ticket.reference}.")
+        if status in CLOSING_STATUSES and not can_close_ticket(user, ticket):
+            raise ToolError(f"You may not close ticket {ticket.reference}.")
 
         service = TicketService()
         changes = []
