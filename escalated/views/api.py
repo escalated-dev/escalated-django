@@ -17,6 +17,8 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from escalated import permissions
+from escalated.access import CLOSING_STATUSES
 from escalated.api_middleware import api_token_required
 from escalated.api_serializers import (
     ApiAgentSerializer,
@@ -72,7 +74,16 @@ def _json_body(request):
         return {}
 
 
-def _resolve_ticket(reference):
+def _resolve_ticket(reference, user, *, edit=False):
+    ticket, error = _lookup_ticket(reference)
+    if error:
+        return None, error
+    if not permissions.can_view_ticket(user, ticket) or (edit and not permissions.can_update_ticket(user, ticket)):
+        return None, JsonResponse({"message": "Forbidden."}, status=403)
+    return ticket, None
+
+
+def _lookup_ticket(reference):
     """
     Resolve a ticket by reference string or numeric ID.
     Returns (ticket, None) on success, or (None, JsonResponse) on failure.
@@ -327,7 +338,7 @@ def ticket_show(request, reference):
 
     Return full ticket details with replies and activities.
     """
-    ticket, error = _resolve_ticket(reference)
+    ticket, error = _resolve_ticket(reference, request.user)
     if error:
         return error
 
@@ -393,13 +404,17 @@ def ticket_reply(request, reference):
     JSON body:
         body (required), is_internal_note (optional bool)
     """
-    ticket, resolve_error = _resolve_ticket(reference)
+    ticket, resolve_error = _resolve_ticket(reference, request.user)
     if resolve_error:
         return resolve_error
 
     data, error = ReplyToTicketValidator.validate_request(request)
     if error:
         return error
+
+    allowed = permissions.can_add_note if data["is_internal_note"] else permissions.can_reply_ticket
+    if not allowed(request.user, ticket):
+        return JsonResponse({"message": "Forbidden."}, status=403)
 
     service = TicketService()
 
@@ -439,13 +454,16 @@ def ticket_status(request, reference):
     JSON body:
         status (required)
     """
-    ticket, resolve_error = _resolve_ticket(reference)
+    ticket, resolve_error = _resolve_ticket(reference, request.user, edit=True)
     if resolve_error:
         return resolve_error
 
     data, error = ChangeStatusValidator.validate_request(request)
     if error:
         return error
+
+    if data["status"] in CLOSING_STATUSES and not permissions.can_close_ticket(request.user, ticket):
+        return JsonResponse({"message": "Forbidden."}, status=403)
 
     service = TicketService()
     service.change_status(ticket, request.user, data["status"])
@@ -465,7 +483,7 @@ def ticket_priority(request, reference):
     JSON body:
         priority (required)
     """
-    ticket, resolve_error = _resolve_ticket(reference)
+    ticket, resolve_error = _resolve_ticket(reference, request.user, edit=True)
     if resolve_error:
         return resolve_error
 
@@ -491,7 +509,7 @@ def ticket_assign(request, reference):
     JSON body:
         agent_id (required, integer)
     """
-    ticket, resolve_error = _resolve_ticket(reference)
+    ticket, resolve_error = _resolve_ticket(reference, request.user, edit=True)
     if resolve_error:
         return resolve_error
 
@@ -519,7 +537,7 @@ def ticket_follow(request, reference):
 
     Toggle follow/unfollow on a ticket.
     """
-    ticket, error = _resolve_ticket(reference)
+    ticket, error = _resolve_ticket(reference, request.user)
     if error:
         return error
 
@@ -545,7 +563,7 @@ def ticket_apply_macro(request, reference):
     JSON body:
         macro_id (required, integer)
     """
-    ticket, error = _resolve_ticket(reference)
+    ticket, error = _resolve_ticket(reference, request.user, edit=True)
     if error:
         return error
 
@@ -598,7 +616,7 @@ def ticket_custom_action(request, reference, action):
     from escalated.action_registry import registry
     from escalated.signals import custom_action_triggered
 
-    ticket, error = _resolve_ticket(reference)
+    ticket, error = _resolve_ticket(reference, request.user, edit=True)
     if error:
         return error
 
@@ -636,7 +654,7 @@ def ticket_tags(request, reference):
     JSON body:
         tag_ids (required, array of integers)
     """
-    ticket, resolve_error = _resolve_ticket(reference)
+    ticket, resolve_error = _resolve_ticket(reference, request.user, edit=True)
     if resolve_error:
         return resolve_error
 
@@ -677,7 +695,7 @@ def ticket_subjects_store(request, reference):
     if denied:
         return denied
 
-    ticket, resolve_error = _resolve_ticket(reference)
+    ticket, resolve_error = _resolve_ticket(reference, request.user, edit=True)
     if resolve_error:
         return resolve_error
 
@@ -695,7 +713,7 @@ def ticket_subjects_destroy(request, reference, subject_id):
     if denied:
         return denied
 
-    ticket, resolve_error = _resolve_ticket(reference)
+    ticket, resolve_error = _resolve_ticket(reference, request.user, edit=True)
     if resolve_error:
         return resolve_error
 
@@ -713,7 +731,7 @@ def ticket_destroy(request, reference):
 
     Delete (soft-delete) a ticket.
     """
-    ticket, error = _resolve_ticket(reference)
+    ticket, error = _resolve_ticket(reference, request.user)
     if error:
         return error
 

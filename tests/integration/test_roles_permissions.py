@@ -234,6 +234,27 @@ def test_checks_each_bulk_action_against_its_own_permission(client, settings):
     assert ticket.priority == "high"
 
 
+def test_rest_checks_host_close_policy_with_roles_off(client, monkeypatch):
+    from django.contrib.contenttypes.models import ContentType
+
+    monkeypatch.setattr("escalated.permissions.can_close_ticket", lambda user, ticket: False)
+    agent = staff("agent")
+    token = ApiTokenFactory()
+    token.tokenable_content_type = ContentType.objects.get_for_model(agent)
+    token.tokenable_object_id = agent.pk
+    token.save()
+    ticket = TicketFactory(status="open")
+    response = client.patch(
+        reverse("escalated:escalated_api:ticket_status", args=[ticket.reference]),
+        data=json.dumps({"status": "resolved"}),
+        content_type="application/json",
+        HTTP_AUTHORIZATION=f"Bearer {token.plain_text}",
+    )
+    assert response.status_code == 403
+    ticket.refresh_from_db()
+    assert ticket.status == "open"
+
+
 @pytest.mark.parametrize("with_middleware", [True, False])
 def test_checks_the_api_token_owners_permissions(client, settings, with_middleware):
     enforce(settings)
