@@ -4320,6 +4320,188 @@
   "kwargs": {}
  },
  {
+  "path": "support/api/v1/auth/validate",
+  "name": "escalated:escalated_api:auth_validate",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.auth_validate"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
+  "path": "support/api/v1/dashboard",
+  "name": "escalated:escalated_api:dashboard",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.dashboard"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/api/v1/tickets",
+  "name": "escalated:escalated_api:ticket_collection",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.ticket_collection"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
+  "path": "support/api/v1/tickets/<str:reference>",
+  "name": "escalated:escalated_api:ticket_show",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.ticket_show"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/api/v1/tickets/<str:reference>/reply",
+  "name": "escalated:escalated_api:ticket_reply",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.ticket_reply"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
+  "path": "support/api/v1/tickets/<str:reference>/status",
+  "name": "escalated:escalated_api:ticket_status",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.ticket_status"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
+  "path": "support/api/v1/tickets/<str:reference>/priority",
+  "name": "escalated:escalated_api:ticket_priority",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.ticket_priority"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
+  "path": "support/api/v1/tickets/<str:reference>/assign",
+  "name": "escalated:escalated_api:ticket_assign",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.ticket_assign"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
+  "path": "support/api/v1/tickets/<str:reference>/macro",
+  "name": "escalated:escalated_api:ticket_macro",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.ticket_apply_macro"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
+  "path": "support/api/v1/agents",
+  "name": "escalated:escalated_api:agents",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.resource_agents"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/api/v1/departments",
+  "name": "escalated:escalated_api:departments",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.resource_departments"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/api/v1/canned-responses",
+  "name": "escalated:escalated_api:canned_responses",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.resource_canned_responses"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/api/v1/macros",
+  "name": "escalated:escalated_api:macros",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.resource_macros"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
   "path": "support/api/v1/auth/validate/",
   "name": "escalated:escalated_api:auth_validate",
   "layers": [
@@ -4807,6 +4989,188 @@
   "group": "api",
   "accepts": [],
   "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
+  "path": "support/support/api/v1/auth/validate",
+  "name": "escalated:escalated_api_legacy:auth_validate",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.auth_validate"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
+  "path": "support/support/api/v1/dashboard",
+  "name": "escalated:escalated_api_legacy:dashboard",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.dashboard"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/support/api/v1/tickets",
+  "name": "escalated:escalated_api_legacy:ticket_collection",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.ticket_collection"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
+  "path": "support/support/api/v1/tickets/<str:reference>",
+  "name": "escalated:escalated_api_legacy:ticket_show",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.ticket_show"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/support/api/v1/tickets/<str:reference>/reply",
+  "name": "escalated:escalated_api_legacy:ticket_reply",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.ticket_reply"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
+  "path": "support/support/api/v1/tickets/<str:reference>/status",
+  "name": "escalated:escalated_api_legacy:ticket_status",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.ticket_status"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
+  "path": "support/support/api/v1/tickets/<str:reference>/priority",
+  "name": "escalated:escalated_api_legacy:ticket_priority",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.ticket_priority"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
+  "path": "support/support/api/v1/tickets/<str:reference>/assign",
+  "name": "escalated:escalated_api_legacy:ticket_assign",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.ticket_assign"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
+  "path": "support/support/api/v1/tickets/<str:reference>/macro",
+  "name": "escalated:escalated_api_legacy:ticket_macro",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.ticket_apply_macro"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": true,
+  "kwargs": {}
+ },
+ {
+  "path": "support/support/api/v1/agents",
+  "name": "escalated:escalated_api_legacy:agents",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.resource_agents"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/support/api/v1/departments",
+  "name": "escalated:escalated_api_legacy:departments",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.resource_departments"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/support/api/v1/canned-responses",
+  "name": "escalated:escalated_api_legacy:canned_responses",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.resource_canned_responses"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
+  "path": "support/support/api/v1/macros",
+  "name": "escalated:escalated_api_legacy:macros",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated/ticket_access.py:scoped",
+   "escalated/api_middleware.py:wrapped",
+   "escalated.views.api.resource_macros"
+  ],
+  "group": "api",
+  "accepts": [],
+  "csrf_exempt": false,
   "kwargs": {}
  },
  {

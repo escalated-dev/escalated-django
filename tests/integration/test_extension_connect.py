@@ -171,6 +171,28 @@ def test_exchange_keeps_its_quota_with_optional_api_middleware(settings, client,
     assert response["X-RateLimit-Remaining"] == "9"
 
 
+def test_extension_can_use_canonical_staff_paths_without_redirects(client, agent):
+    from escalated.access import required_for
+
+    auth = {"HTTP_AUTHORIZATION": "Bearer " + exchange(client, approve(client)).json()["token"]}
+    for path in ("tickets", "canned-responses", "macros", "agents", "departments", "dashboard"):
+        assert client.get(BASE + "/" + path, **auth).status_code == 200, path
+    assert required_for("api:ticket_collection", {}, "POST") == ["ticket.create"]
+    payload = {"subject": "Staff test", "description": "Created from extension", "priority": "medium"}
+    created = client.post(BASE + "/tickets", payload, content_type="application/json", **auth)
+    assert created.status_code == 201
+    detail = BASE + "/tickets/" + created.json()["data"]["reference"]
+    assert client.get(detail, **auth).status_code == 200
+    for method, path in (
+        ("post", "reply"),
+        ("patch", "status"),
+        ("patch", "priority"),
+        ("post", "assign"),
+        ("post", "macro"),
+    ):
+        assert getattr(client, method)(detail + "/" + path).status_code == 401
+
+
 def test_only_owner_manages_extension_tokens_and_client_can_revoke_itself(client, agent):
     success = exchange(client, approve(client))
     auth = {"HTTP_AUTHORIZATION": "Bearer " + success.json()["token"]}

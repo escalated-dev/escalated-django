@@ -239,6 +239,13 @@ def dashboard(request):
 
 
 @api_token_required("agent")
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
+def ticket_collection(request):
+    return ticket_create(request) if request.method == "POST" else ticket_list(request)
+
+
+@api_token_required("agent")
 @require_GET
 def ticket_list(request):
     """

@@ -17,6 +17,21 @@ api_patterns = [
     path("meta", browser_extension.meta, name="meta"),
     path("auth/exchange", browser_extension.exchange, name="auth_exchange"),
     path("auth/revoke", browser_extension.revoke, name="auth_revoke"),
+    # Staff API v1 clients send these paths without trailing slashes. A redirect
+    # can lose the request body. Keep the original names last for reverse().
+    path("auth/validate", api.auth_validate, name="auth_validate"),
+    path("dashboard", api.dashboard, name="dashboard"),
+    path("tickets", api.ticket_collection, name="ticket_collection"),
+    path("tickets/<str:reference>", api.ticket_show, name="ticket_show"),
+    path("tickets/<str:reference>/reply", api.ticket_reply, name="ticket_reply"),
+    path("tickets/<str:reference>/status", api.ticket_status, name="ticket_status"),
+    path("tickets/<str:reference>/priority", api.ticket_priority, name="ticket_priority"),
+    path("tickets/<str:reference>/assign", api.ticket_assign, name="ticket_assign"),
+    path("tickets/<str:reference>/macro", api.ticket_apply_macro, name="ticket_macro"),
+    path("agents", api.resource_agents, name="agents"),
+    path("departments", api.resource_departments, name="departments"),
+    path("canned-responses", api.resource_canned_responses, name="canned_responses"),
+    path("macros", api.resource_macros, name="macros"),
     # Auth
     path("auth/validate/", api.auth_validate, name="auth_validate"),
     path("auth/login/", api_auth.api_auth_login, name="auth_login"),

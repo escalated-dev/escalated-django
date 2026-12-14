@@ -120,6 +120,7 @@ ROUTE_PERMISSIONS: list[tuple[str, list[str]]] = [
     ("admin_ticket_links_index", VIEW),
     ("admin_side_conversations_index", VIEW),
     ("api:ticket_list", VIEW),
+    ("api:ticket_collection", VIEW),
     ("api:ticket_show", VIEW),
     ("api:ticket_follow", VIEW),
     ("api:ticket_create", ["ticket.create"]),
@@ -273,6 +274,8 @@ def required_for(url_name: str, data: dict, method: str = "GET") -> list[str] | 
     resolved/closed/reopened also needs ticket.close, a bulk action needs its
     own permission, and an internal API reply needs reply.create_internal.
     """
+    if url_name == "api:ticket_collection" and method.upper() == "POST":
+        url_name = "api:ticket_create"
     required = mapped_permissions(url_name)
     if required is None:
         return None
