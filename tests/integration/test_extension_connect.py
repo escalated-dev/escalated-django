@@ -178,6 +178,8 @@ def test_extension_can_use_canonical_staff_paths_without_redirects(client, agent
     for path in ("tickets", "canned-responses", "macros", "agents", "departments", "dashboard"):
         assert client.get(BASE + "/" + path, **auth).status_code == 200, path
     assert required_for("api:ticket_collection", {}, "POST") == ["ticket.create"]
+    assert "ticket.close" in required_for("api:v1_ticket_status", {"status": "closed"}, "PATCH")
+    assert "reply.create_internal" in required_for("api:v1_ticket_reply", {"is_internal_note": True}, "POST")
     payload = {"subject": "Staff test", "description": "Created from extension", "priority": "medium"}
     created = client.post(BASE + "/tickets", payload, content_type="application/json", **auth)
     assert created.status_code == 201

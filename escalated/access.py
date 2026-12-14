@@ -236,7 +236,13 @@ ROUTE_PERMISSIONS: list[tuple[str, list[str]]] = [
 ]
 
 
+def _permission_name(url_name: str) -> str:
+    # Slashless aliases share static and body-dependent permissions.
+    return "api:" + url_name.removeprefix("api:v1_") if url_name.startswith("api:v1_") else url_name
+
+
 def mapped_permissions(url_name: str) -> list[str] | None:
+    url_name = _permission_name(url_name)
     for pattern, slugs in ROUTE_PERMISSIONS:
         if fnmatchcase(url_name, pattern):
             return list(slugs)
@@ -274,6 +280,7 @@ def required_for(url_name: str, data: dict, method: str = "GET") -> list[str] | 
     resolved/closed/reopened also needs ticket.close, a bulk action needs its
     own permission, and an internal API reply needs reply.create_internal.
     """
+    url_name = _permission_name(url_name)
     if url_name == "api:ticket_collection" and method.upper() == "POST":
         url_name = "api:ticket_create"
     required = mapped_permissions(url_name)
