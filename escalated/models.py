@@ -1189,6 +1189,26 @@ class ApiTokenManager(models.Manager):
         return self.get_queryset().expired()
 
 
+class ExtensionCode(models.Model):
+    """Single-use consent grant. Only the SHA-256 digest is persisted."""
+
+    digest = models.CharField(max_length=64, unique=True)
+    user_id = models.CharField(max_length=255)
+    challenge = models.CharField(max_length=43)
+    redirect_uri = models.CharField(max_length=255)
+    client_name = models.CharField(max_length=64, blank=True)
+    extension_id = models.CharField(max_length=32)
+    expires_at = models.DateTimeField(db_index=True)
+    used = models.BooleanField(default=False)
+    issued_token = models.ForeignKey("ApiToken", null=True, on_delete=models.SET_NULL)
+
+    class Meta:
+        db_table = get_table_name("extension_codes")
+
+    def __str__(self):
+        return f"ExtensionCode({self.extension_id})"
+
+
 class ApiToken(models.Model):
     """API token for authenticating REST API requests."""
 
@@ -1210,6 +1230,7 @@ class ApiToken(models.Model):
     # agent makes on the "Connect an AI assistant" page, which work only on
     # the MCP endpoint (docs/mcp.md).
     kind = models.CharField(max_length=32, null=True, blank=True, db_index=True)
+    extension_id = models.CharField(max_length=32, null=True, blank=True)
     last_used_at = models.DateTimeField(null=True, blank=True)
     last_used_ip = models.CharField(max_length=45, null=True, blank=True)
     expires_at = models.DateTimeField(null=True, blank=True)

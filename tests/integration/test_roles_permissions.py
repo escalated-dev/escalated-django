@@ -317,7 +317,10 @@ def test_maps_every_admin_agent_and_staff_api_url_to_a_permission():
             continue
         if name in ("api:auth_login", "api:auth_register", "api:auth_logout", "api:auth_refresh"):
             continue
-        if not getattr(callback, "escalated_access_group", None):
+        if name in ("api:meta", "api:auth_exchange"):
+            assert callback._escalated_api_public
+            assert access.mapped_permissions(name) == []
+        elif not getattr(callback, "escalated_access_group", None):
             unguarded.append(name)
         if access.mapped_permissions(name) is None:
             unmapped.append(name)

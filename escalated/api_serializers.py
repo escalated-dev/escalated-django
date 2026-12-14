@@ -334,6 +334,8 @@ class ApiTokenSerializer:
         return {
             "id": token.pk,
             "name": token.name,
+            "kind": token.kind,
+            "extension_id": token.extension_id,
             "user_name": (getattr(tokenable, "get_full_name", lambda: str(tokenable))() if tokenable else None),
             "user_email": getattr(tokenable, "email", None) if tokenable else None,
             "abilities": token.abilities,

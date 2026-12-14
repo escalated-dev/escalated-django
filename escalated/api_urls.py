@@ -8,12 +8,30 @@ Authentication and rate limiting are handled by middleware.
 
 from escalated.access import guard_patterns
 from escalated.ticket_access import path
-from escalated.views import admin_api_tokens, api, api_auth, mobile_guest
+from escalated.views import admin_api_tokens, api, api_auth, browser_extension, mobile_guest
 
 app_name = "escalated_api"
 
 # API v1 routes (mounted under API_PREFIX by the consumer project)
 api_patterns = [
+    path("meta", browser_extension.meta, name="meta"),
+    path("auth/exchange", browser_extension.exchange, name="auth_exchange"),
+    path("auth/revoke", browser_extension.revoke, name="auth_revoke"),
+    # Staff API v1 clients send these paths without trailing slashes. A redirect
+    # can lose the request body. Use unique names to preserve existing reverse() URLs.
+    path("auth/validate", api.auth_validate, name="v1_auth_validate"),
+    path("dashboard", api.dashboard, name="v1_dashboard"),
+    path("tickets", api.ticket_collection, name="ticket_collection"),
+    path("tickets/<str:reference>", api.ticket_show, name="v1_ticket_show"),
+    path("tickets/<str:reference>/reply", api.ticket_reply, name="v1_ticket_reply"),
+    path("tickets/<str:reference>/status", api.ticket_status, name="v1_ticket_status"),
+    path("tickets/<str:reference>/priority", api.ticket_priority, name="v1_ticket_priority"),
+    path("tickets/<str:reference>/assign", api.ticket_assign, name="v1_ticket_assign"),
+    path("tickets/<str:reference>/macro", api.ticket_apply_macro, name="v1_ticket_macro"),
+    path("agents", api.resource_agents, name="v1_agents"),
+    path("departments", api.resource_departments, name="v1_departments"),
+    path("canned-responses", api.resource_canned_responses, name="v1_canned_responses"),
+    path("macros", api.resource_macros, name="v1_macros"),
     # Auth
     path("auth/validate/", api.auth_validate, name="auth_validate"),
     path("auth/login/", api_auth.api_auth_login, name="auth_login"),
@@ -98,7 +116,7 @@ guard_patterns(
         p
         for p in api_patterns
         if not (p.name or "").startswith("mobile_guest_")
-        and p.name not in ("auth_login", "auth_register", "auth_logout", "auth_refresh")
+        and p.name not in ("auth_login", "auth_register", "auth_logout", "auth_refresh", "meta", "auth_exchange")
     ],
     "api",
     prefix="api:",

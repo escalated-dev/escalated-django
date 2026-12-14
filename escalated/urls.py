@@ -725,6 +725,27 @@ urlpatterns += [path(f"{get_setting('API_PREFIX').strip('/')}/mcp", mcp.endpoint
 if get_setting("API_ENABLED"):
     from escalated.api_urls import admin_api_token_patterns, api_patterns
     from escalated.conf import LEGACY_API_PREFIX, api_prefix_configured
+    from escalated.views import browser_extension
+
+    extension_patterns = [
+        path("agent/connect-extension", browser_extension.connect, name="agent_extension_connect"),
+        path(
+            "agent/connect-extension/approve",
+            browser_extension.connect,
+            {"decision": "approve"},
+            name="agent_extension_approve",
+        ),
+        path(
+            "agent/connect-extension/deny", browser_extension.connect, {"decision": "deny"}, name="agent_extension_deny"
+        ),
+        path("agent/browser-extensions", browser_extension.tokens, name="agent_extensions"),
+        path("agent/browser-extensions/<int:token_id>", browser_extension.tokens, name="agent_extension_destroy"),
+    ]
+    guard_patterns(extension_patterns, "agent")
+    for pattern in extension_patterns:
+        if pattern.name in {"agent_extension_connect", "agent_extension_approve", "agent_extension_deny"}:
+            pattern.callback = browser_extension.protect_connect(pattern.callback)
+    urlpatterns += extension_patterns
 
     # API_PREFIX is relative to where escalated.urls is included, which
     # already carries the route prefix: the default serves the API at
