@@ -40,6 +40,7 @@ class ApiTicketCollectionSerializer:
             ),
             "department": ({"id": department.pk, "name": department.name} if department else None),
             "sla_breached": (ticket.sla_first_response_breached or ticket.sla_resolution_breached),
+            "last_customer_reply_at": _format_dt(ticket.last_customer_activity_at),
             "last_reply_at": _format_dt(ticket.last_reply_at),
             "last_reply_author": ticket.last_reply_author,
             "is_live_chat": ticket.is_live_chat,
@@ -64,7 +65,7 @@ class ApiTicketDetailSerializer:
         return [serialize_ticket_subject_link(link) for link in links]
 
     @staticmethod
-    def serialize(ticket, include_replies=True, include_activities=True):
+    def serialize(ticket, include_replies=True, include_activities=True, viewer=None):
         assignee = ticket.assigned_to
         department = ticket.department
 
@@ -81,7 +82,14 @@ class ApiTicketDetailSerializer:
             "priority_label": ticket.get_priority_display(),
             "channel": ticket.channel,
             "metadata": ticket.metadata,
+            "external_reference": getattr(ticket, "external_reference", None),
+            "last_customer_reply_at": _format_dt(ticket.last_customer_activity_at),
+            "sla_breached": ticket.sla_first_response_breached or ticket.sla_resolution_breached,
+            "followers_count": ticket.followers_count,
+            "is_following": viewer is not None and ticket.is_followed_by(viewer.pk),
             "requester": {
+                "kind": "guest" if ticket.is_guest else "user",
+                "id": ticket.requester_object_id,
                 "name": ticket.requester_name,
                 "email": ticket.requester_email,
             },
@@ -311,12 +319,25 @@ class ApiCannedResponseSerializer:
 class ApiMacroSerializer:
     """Macro serializer for API output."""
 
+    ACTION_NAMES = {
+        "set_status": "status",
+        "set_priority": "priority",
+        "add_note": "note",
+        "send_reply": "reply",
+        "add_tags": "tags",
+    }
+
     @staticmethod
     def serialize(macro):
         return {
             "id": macro.pk,
             "name": macro.name,
-            "actions": macro.actions,
+            "actions": [
+                {**action, "type": ApiMacroSerializer.ACTION_NAMES.get(action["type"], action["type"])}
+                if isinstance(action, dict) and "type" in action
+                else action
+                for action in macro.actions
+            ],
             "order": macro.order,
         }
 

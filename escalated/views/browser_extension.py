@@ -81,7 +81,17 @@ def meta(request):
     data = {
         "api_version": "1.0",
         "backend": "django",
-        "features": ["tickets.create", "tickets.macro", "canned_responses", "macros", "auth.exchange", "auth.revoke"],
+        "features": [
+            "tickets.create",
+            "tickets.macro",
+            "tickets.open_filter",
+            "tickets.updated_since",
+            "tickets.last_customer_reply_at",
+            "canned_responses",
+            "macros",
+            "auth.exchange",
+            "auth.revoke",
+        ],
         "connect_url": _absolute(request, "agent_extension_connect"),
         "web_url_template": request.build_absolute_uri(path).replace("EXTREF", "{reference}"),
     }
