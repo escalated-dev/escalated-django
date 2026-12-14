@@ -237,9 +237,7 @@ def test_reads_a_ticket_with_its_conversation_in_order_and_notes_marked(client, 
 
 def test_keeps_the_opening_message_before_the_latest_100_replies(client, token, agent):
     ticket = TicketFactory(description="Original question")
-    Reply.objects.bulk_create(
-        [Reply(ticket=ticket, author=agent, body=f"Reply {i}", type="reply") for i in range(101)]
-    )
+    Reply.objects.bulk_create([Reply(ticket=ticket, author=agent, body=f"Reply {i}", type="reply") for i in range(101)])
 
     data = tool(client, token, "get_ticket", {"reference": ticket.reference})["structuredContent"]
 
