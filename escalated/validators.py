@@ -33,7 +33,7 @@ class BaseValidator(forms.Form):
 
         form = cls(raw)
         if not form.is_valid():
-            errors = {field: msgs[0] if isinstance(msgs, list) else msgs for field, msgs in form.errors.items()}
+            errors = {field: list(msgs) for field, msgs in form.errors.items()}
             return None, JsonResponse(
                 {"message": "Validation failed.", "errors": errors},
                 status=422,

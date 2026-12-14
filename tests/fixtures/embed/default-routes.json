@@ -4368,11 +4368,11 @@
    "escalated/access.py:wrapped",
    "escalated/ticket_access.py:scoped",
    "escalated/api_middleware.py:wrapped",
-   "escalated.views.api.ticket_show"
+   "escalated.views.api.ticket_item"
   ],
   "group": "api",
   "accepts": [],
-  "csrf_exempt": false,
+  "csrf_exempt": true,
   "kwargs": {}
  },
  {
@@ -5040,11 +5040,11 @@
    "escalated/access.py:wrapped",
    "escalated/ticket_access.py:scoped",
    "escalated/api_middleware.py:wrapped",
-   "escalated.views.api.ticket_show"
+   "escalated.views.api.ticket_item"
   ],
   "group": "api",
   "accepts": [],
-  "csrf_exempt": false,
+  "csrf_exempt": true,
   "kwargs": {}
  },
  {

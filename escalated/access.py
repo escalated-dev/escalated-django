@@ -283,6 +283,8 @@ def required_for(url_name: str, data: dict, method: str = "GET") -> list[str] | 
     url_name = _permission_name(url_name)
     if url_name == "api:ticket_collection" and method.upper() == "POST":
         url_name = "api:ticket_create"
+    if url_name == "api:ticket_show" and method.upper() == "DELETE":
+        url_name = "api:ticket_destroy"
     required = mapped_permissions(url_name)
     if required is None:
         return None

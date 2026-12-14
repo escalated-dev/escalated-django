@@ -8,12 +8,14 @@ the Laravel implementation for cross-framework compatibility.
 
 import json
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.paginator import Paginator
 from django.db.models import Q
 from django.http import JsonResponse
 from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
@@ -245,6 +247,18 @@ def ticket_collection(request):
     return ticket_create(request) if request.method == "POST" else ticket_list(request)
 
 
+@api_token_required()
+@csrf_exempt
+@require_http_methods(["GET", "DELETE"])
+def ticket_item(request, reference):
+    # Each action enforces its own token ability as well as the route policy.
+    return ticket_destroy(request, reference) if request.method == "DELETE" else ticket_show(request, reference)
+
+
+def _invalid(field, message):
+    return JsonResponse({"message": "Validation failed.", "errors": {field: [message]}}, status=422)
+
+
 @api_token_required("agent")
 @require_GET
 def ticket_list(request):
@@ -259,6 +273,21 @@ def ticket_list(request):
     from escalated.ticket_access import filter_accounts
 
     tickets = filter_accounts(tickets, request.GET)
+
+    if request.GET.get("open") == "1":
+        tickets = tickets.exclude(status__in=[Ticket.Status.RESOLVED, Ticket.Status.CLOSED])
+    if "updated_since" in request.GET:
+        try:
+            since = parse_datetime(request.GET["updated_since"])
+        except (ValueError, OverflowError):
+            since = None
+        if since is None:
+            return _invalid("updated_since", "Expected an ISO 8601 timestamp.")
+        if settings.USE_TZ and timezone.is_naive(since):
+            since = timezone.make_aware(since)
+        elif not settings.USE_TZ and timezone.is_aware(since):
+            since = timezone.make_naive(since)
+        tickets = tickets.filter(updated_at__gte=since)
 
     # Filters
     status = request.GET.get("status")
@@ -313,9 +342,11 @@ def ticket_list(request):
 
     # Pagination
     try:
-        per_page = min(int(request.GET.get("per_page", 25)), 100)
+        per_page = int(request.GET.get("per_page", 15))
     except (ValueError, TypeError):
-        per_page = 25
+        per_page = 0
+    if not 1 <= per_page <= 100:
+        return _invalid("per_page", "Expected an integer between 1 and 100.")
 
     paginator = Paginator(tickets, per_page)
     try:
@@ -349,7 +380,7 @@ def ticket_show(request, reference):
     if error:
         return error
 
-    data = ApiTicketDetailSerializer.serialize(ticket)
+    data = ApiTicketDetailSerializer.serialize(ticket, viewer=request.user)
     data["custom_actions"] = _custom_actions_for(request, ticket)
 
     return JsonResponse({"data": data})
@@ -525,9 +556,13 @@ def ticket_assign(request, reference):
         return error
 
     try:
-        agent = User.objects.get(pk=data["agent_id"])
+        agent = User.objects.get(pk=data["agent_id"], is_active=True)
     except User.DoesNotExist:
+        if not request.path.endswith("/"):
+            return _invalid("agent_id", "Select an active agent.")
         return JsonResponse({"message": "Agent not found."}, status=404)
+    if not (is_agent(agent) or is_admin(agent)):
+        return _invalid("agent_id", "Select an active agent.")
 
     service = TicketService()
     service.assign(ticket, request.user, agent)
