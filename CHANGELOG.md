@@ -4,6 +4,29 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-14
+
+### Added
+
+- Connect a browser extension through agent consent, a single-use PKCE code and a revocable token.
+- Check staff API requests, mail retries, MCP and admin pages against the shared compatibility suite in CI.
+
+### Fixed
+
+- Keep the opening message visible in MCP ticket conversations with more than 100 replies and notes.
+- Reserve staff reply addresses even when email replies are disabled. A rejected reply cannot open a new customer ticket.
+- Apply host staff permissions to REST and MCP actions when built-in roles are off.
+- Prevent duplicate tickets and replies when an inbound provider retries the same delivery.
+- Limit AI provider responses to 8 MiB.
+
+### Upgrading
+
+- Run `python manage.py migrate` to apply `0043_extension_consent`.
+- Use `@escalated-dev/escalated` 0.12.14 or later for the shared admin and agent pages.
+- AI assist (`ai_enabled`), the MCP server (`mcp_enabled`) and agent replies by email (`agent_replies_enabled`) remain off by default. Enable each separately in admin settings.
+- SES verifies SNS signatures. Inactive owners' tokens are refused on REST, MCP and attachment requests. MCP tokens cannot download attachments. Mentions respect staff ticket visibility, and internal note text stays out of notification mail.
+- Django keeps its existing mail settings. The shared frontend's `notify_agents_by_email` and `notify_requesters_by_email` switches are used by other ports. Django workflow `send_notification` writes a log entry.
+
 ## [0.8.3] - 2026-12-12
 
 AI assist (`ai_enabled`), the MCP server (`mcp_enabled`) and agent replies by email (`agent_replies_enabled`) are off by default. Enable each separately in the admin settings.
