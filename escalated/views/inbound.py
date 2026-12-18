@@ -7,6 +7,7 @@ from django.views.decorators.http import require_POST
 
 from escalated.conf import get_setting
 from escalated.mail.adapters import get_adapter
+from escalated.mail.adapters.ses_s3 import StoredMessageError
 from escalated.services.inbound_email_service import InboundEmailService
 
 logger = logging.getLogger("escalated")
@@ -29,7 +30,7 @@ def inbound_webhook(request, adapter_name):
         adapter_name: Name of the adapter (e.g. 'mailgun', 'postmark', 'ses')
 
     Returns:
-        200 OK on success, 400/403 on error.
+        200 on success, 400/403 on invalid input, 500 on retryable storage errors.
     """
     # Check if inbound email processing is enabled
     if not get_setting("INBOUND_EMAIL_ENABLED"):
@@ -53,6 +54,9 @@ def inbound_webhook(request, adapter_name):
     # Parse the request into an InboundMessage
     try:
         message = adapter.parse_request(request)
+    except StoredMessageError:
+        logger.error("Stored SES message unavailable. Check S3 access and configuration.")
+        return HttpResponse("Stored message unavailable.", status=500)
     except ValueError as exc:
         # Special case: SNS subscription confirmation is handled inside parse
         if "SubscriptionConfirmation" in str(exc):

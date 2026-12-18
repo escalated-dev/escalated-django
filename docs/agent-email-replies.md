@@ -222,3 +222,21 @@ whole and an agent's is rejected (`empty_body`).
 - `escalated/support/inbound_email_settings.py`: setting key, `ESCALATED` key and default for every option.
 - `escalated/services/inbound_email_service.py`: `_process_agent_reply`, the checks in the order above, the rejection codes and the notice rate limit.
 - `escalated/mail/threading.py`: `get_agent_reply_to`, which `NotificationService._send_email` uses with the recipient user.
+
+## SES mail stored in S3
+
+Install `escalated-django[ses-s3]` to enable the optional boto3 reader.
+For an SES receipt rule that stores raw MIME in S3, send its notifications to the
+configured SNS topic. Restrict who can publish to that topic. Grant the reader
+`s3:GetObject` only on the mail prefix. Use a dedicated bucket with no unrelated
+files. The reader expects raw MIME and cannot decrypt SES client-side encryption.
+
+Set `ESCALATED_SES_S3_BUCKET` to that exact bucket and `ESCALATED_SES_S3_REGION`
+to its region. Use `ESCALATED_SES_S3_KEY`, `ESCALATED_SES_S3_SECRET` and optionally
+`ESCALATED_SES_S3_SESSION_TOKEN`, or the standard `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`. Keep credentials outside source control.
+
+Inline content takes precedence. With no bucket or a different bucket, the
+adapter makes no S3 request and retains its previous behavior. For the configured
+bucket, a failed, incomplete, empty or oversized read (over 40 MiB) returns HTTP
+500 so SNS can retry before a ticket is created.

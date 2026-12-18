@@ -105,6 +105,11 @@ DEFAULTS = {
     # AWS SES
     "SES_REGION": "us-east-1",
     "SES_TOPIC_ARN": None,
+    "SES_S3_BUCKET": None,
+    "SES_S3_REGION": None,
+    "SES_S3_KEY": None,
+    "SES_S3_SECRET": None,
+    "SES_S3_SESSION_TOKEN": None,
     # IMAP
     "IMAP_HOST": None,
     "IMAP_PORT": 993,

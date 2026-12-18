@@ -16,6 +16,7 @@ from django.core.cache import cache
 from escalated.conf import get_setting
 from escalated.mail import sender_authentication
 from escalated.mail.adapters.base import BaseAdapter
+from escalated.mail.adapters.ses_s3 import read_message
 from escalated.mail.inbound_message import InboundMessage
 
 logger = logging.getLogger("escalated")
@@ -211,10 +212,15 @@ class SESAdapter(BaseAdapter):
         # Extract body from content (if raw email is included)
         body_text = None
         body_html = None
-        content = ses_message.get("content", "")
-
+        attachments = []
+        action = (ses_message.get("receipt") or {}).get("action") or {}
+        content = ses_message.get("content")
+        if content and action.get("encoding") == "BASE64":
+            content = base64.b64decode("".join(content.split()), validate=True)
+        elif not content and action.get("type") == "S3":
+            content = read_message(action)
         if content:
-            body_text, body_html = self._parse_raw_email(content)
+            body_text, body_html, attachments = self._parse_raw_email(content)
 
         # Build headers from SES mail headers
         headers = {}
@@ -232,7 +238,7 @@ class SESAdapter(BaseAdapter):
             in_reply_to=headers.get("In-Reply-To"),
             references=headers.get("References"),
             headers=headers,
-            attachments=[],  # SES SNS notifications don't include attachments inline
+            attachments=attachments,
             authentication=self.authentication(ses_message),
         )
 
@@ -304,20 +310,14 @@ class SESAdapter(BaseAdapter):
         return "", from_header.strip()
 
     @staticmethod
-    def _parse_raw_email(raw_content: str) -> tuple:
-        """
-        Parse a raw email string into (text_body, html_body).
-
-        Uses Python's email module for robust MIME parsing.
-        """
+    def _parse_raw_email(raw_content: str | bytes) -> tuple:
+        """Parse MIME without decoding binary attachments as text."""
         import email
         from email import policy
 
-        try:
-            msg = email.message_from_string(raw_content, policy=policy.default)
-        except Exception:
-            # If parsing fails, return the raw content as plain text
-            return raw_content, None
+        parser = email.message_from_bytes if isinstance(raw_content, bytes) else email.message_from_string
+        msg = parser(raw_content, policy=policy.default)
+        attachments = []
 
         text_body = None
         html_body = None
@@ -325,10 +325,16 @@ class SESAdapter(BaseAdapter):
         if msg.is_multipart():
             for part in msg.walk():
                 content_type = part.get_content_type()
-                content_disposition = str(part.get("Content-Disposition", ""))
-
-                # Skip attachments
-                if "attachment" in content_disposition:
+                if part.is_attachment():
+                    payload = part.get_payload(decode=True) or b""
+                    attachments.append(
+                        {
+                            "filename": part.get_filename() or "unnamed",
+                            "content_type": content_type,
+                            "size": len(payload),
+                            "data": payload,
+                        }
+                    )
                     continue
 
                 if content_type == "text/plain" and text_body is None:
@@ -343,4 +349,4 @@ class SESAdapter(BaseAdapter):
             else:
                 text_body = body
 
-        return text_body, html_body
+        return text_body, html_body, attachments
