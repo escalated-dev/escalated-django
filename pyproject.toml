@@ -35,6 +35,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+ses-s3 = ["boto3>=1.34,<2"]
 # Installs the standalone escalated-locale package, whose catalogues then win
 # over the bundled copy. Plain version spec: PyPI refuses `name @ url` here too.
 locale = ["escalated-locale>=0.1.8"]

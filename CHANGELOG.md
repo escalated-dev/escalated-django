@@ -4,7 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Read SES mail stored in S3 when the `ses-s3` extra and `SES_S3_BUCKET` are configured. See [setup](docs/agent-email-replies.md#ses-mail-stored-in-s3).
+
 ### Fixed
+
+- Decode Base64 SNS messages before parsing MIME and pass SES attachments through the inbound filters.
 
 - Suppress ticket creation and reply emails during live chats. Webhooks continue to run, and follow-up replies after the chat ends send email again.
 
