@@ -6,6 +6,7 @@ what the agent reply option adds to the body (docs/agent-email-replies.md).
 import pytest
 from django.core import mail
 from django.template.loader import render_to_string
+from django.utils import timezone
 
 from escalated.mail.message_id_util import build_agent_reply_to, build_reply_to
 from escalated.models import EscalatedSetting, Ticket
@@ -43,6 +44,29 @@ def people(mail_settings, db):
     ticket.follow(follower.pk)
     reply = ReplyFactory(ticket=ticket, author=customer, body="It is still smoking.")
     return {"customer": customer, "agent": agent, "follower": follower, "ticket": ticket, "reply": reply}
+
+
+def test_live_chat_preserves_webhooks_and_resumes_email_after_chat(people, monkeypatch):
+    events = []
+    monkeypatch.setattr(NotificationService, "_fire_webhook", lambda event, data: events.append(event))
+    ticket = people["ticket"]
+    ticket.channel = "chat"
+    ticket.status = Ticket.Status.OPEN
+    ticket.save()
+    staff_reply = ReplyFactory(ticket=ticket, author=people["agent"], body="How can I help?")
+    mail.outbox.clear()
+    events.clear()
+
+    NotificationService.notify_ticket_created(ticket)
+    NotificationService.notify_reply_added(ticket, people["reply"])
+    NotificationService.notify_reply_added(ticket, staff_reply)
+    assert events == ["ticket.created", "reply.created", "reply.created"]
+    assert not mail.outbox
+
+    ticket.chat_ended_at = timezone.now()
+    NotificationService.notify_reply_added(ticket, staff_reply)
+    assert sent_to(mail.outbox, people["customer"].email)
+    assert sent_to(mail.outbox, people["follower"].email)
 
 
 def send_every_notification(people):
