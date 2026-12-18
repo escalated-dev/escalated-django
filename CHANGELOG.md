@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Suppress ticket creation and reply emails during live chats. Webhooks continue to run, and follow-up replies after the chat ends send email again.
+
 ## [0.8.4] - 2026-12-14
 
 ### Added

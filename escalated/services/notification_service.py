@@ -18,6 +18,16 @@ class NotificationService:
     """Sends notifications through configured channels (email, webhook)."""
 
     @staticmethod
+    def _active_chat(ticket):
+        from escalated.models import Ticket
+
+        return (
+            ticket.channel == "chat"
+            and ticket.chat_ended_at is None
+            and ticket.status not in (Ticket.Status.RESOLVED, Ticket.Status.CLOSED)
+        )
+
+    @staticmethod
     def _recipient_email(user, ticket):
         from escalated.ticket_access import allows_ticket
 
@@ -30,7 +40,7 @@ class NotificationService:
         """Send notification when a new ticket is created."""
         channels = get_setting("NOTIFICATION_CHANNELS")
 
-        if "email" in channels:
+        if "email" in channels and not NotificationService._active_chat(ticket):
             from escalated.mail.threading import get_threading_headers
 
             headers = get_threading_headers(ticket, reply=None)
@@ -61,7 +71,7 @@ class NotificationService:
         """Send notification when a reply is added."""
         channels = get_setting("NOTIFICATION_CHANNELS")
 
-        if "email" in channels:
+        if "email" in channels and not NotificationService._active_chat(ticket):
             from escalated.mail.threading import get_threading_headers
 
             headers = get_threading_headers(ticket, reply=reply)
