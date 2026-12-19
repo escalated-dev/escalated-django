@@ -4,15 +4,26 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.8.5] - 2026-12-19
+
 ### Added
 
-- Read SES mail stored in S3 when the `ses-s3` extra and `SES_S3_BUCKET` are configured. See [setup](docs/agent-email-replies.md#ses-mail-stored-in-s3).
+- Read SES mail stored in S3 when the `ses-s3` extra and `SES_S3_BUCKET` are configured. See [setup](https://github.com/escalated-dev/escalated-django/blob/v0.8.5/docs/agent-email-replies.md#ses-mail-stored-in-s3).
 
 ### Fixed
 
 - Decode Base64 SNS messages before parsing MIME and pass SES attachments through the inbound filters.
 
 - Suppress ticket creation and reply emails during live chats. Webhooks continue to run, and follow-up replies after the chat ends send email again.
+
+### Upgrading
+
+- This patch adds no database migrations.
+- Use `@escalated-dev/escalated` 0.12.14 or later for shared pages.
+- SES verifies SNS signatures. Inactive owners' tokens are refused on REST, MCP and attachment requests. MCP tokens cannot download attachments. Mentions respect staff ticket visibility, and internal note text stays out of notification mail.
+- Django keeps its existing mail settings. The shared frontend's `notify_agents_by_email` and `notify_requesters_by_email` switches are used by other ports. Django workflow `send_notification` writes a log entry.
+- S3 retrieval stays off unless you configure a bucket. Allow the reader to access only the mail prefix.
+- AI assist (`ai_enabled`), the MCP server (`mcp_enabled`) and agent replies by email (`agent_replies_enabled`) remain off by default. Each has its own admin setting.
 
 ## [0.8.4] - 2026-12-14
 
