@@ -85,7 +85,10 @@ class TwoFactorService:
         if not given or not given.isascii():
             return False
         with transaction.atomic(using=router.db_for_write(TwoFactor)):
-            stored = TwoFactor.objects.select_for_update().filter(pk=two_factor.pk).first()
+            row = TwoFactor.objects.filter(pk=two_factor.pk)
+            # Written first: SQLite has no row locks, and there the write makes others wait.
+            row.update(updated_at=timezone.now())
+            stored = row.select_for_update().first()
             codes = list(stored.recovery_codes or []) if stored else []
             for index, candidate in enumerate(codes):
                 if hmac.compare_digest(str(candidate).upper().encode(), given.encode()):

@@ -15,6 +15,7 @@ from django.core.cache import cache
 from django.core.management import call_command
 from django.db import connection
 from django.db.models.signals import pre_delete
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -322,6 +323,23 @@ def test_a_recovery_code_is_refused_for_a_copy_read_before_it_was_used_or_remove
 
     TwoFactor.objects.filter(user=user).delete()
     assert service.use_recovery_code(second, "CCCC3333-DDDD4444") is False
+
+
+def test_the_enrolment_is_written_before_it_is_read_under_the_lock(client, settings):
+    # SQLite has no row locks: reading first makes simultaneous requests fail there.
+    def statements(queries):
+        return [q["sql"].split()[0] for q in queries if TwoFactor._meta.db_table in q["sql"]]
+
+    user, _ = enrolled_client(client, settings)
+    two_factor = TwoFactor.objects.get(user=user)
+    with CaptureQueriesContext(connection) as queries:
+        assert TwoFactorService().use_recovery_code(two_factor, "CCCC3333-DDDD4444")
+    assert statements(queries) == ["UPDATE", "SELECT", "UPDATE"]
+
+    TwoFactor.objects.filter(user=user).update(confirmed_at=None)
+    with CaptureQueriesContext(connection) as queries:
+        post(client, ENROL + "disable/", {})
+    assert statements(queries)[-3:] == ["UPDATE", "SELECT", "DELETE"]
 
 
 def test_a_code_used_at_the_challenge_does_not_switch_two_factor_off(client, settings):

@@ -143,8 +143,11 @@ def two_factor_disable(request):
     errors = None
     # One transaction, so a code is not used up when the removal fails.
     with transaction.atomic(using=router.db_for_write(TwoFactor)):
-        # Locked: an unfinished setup may be confirmed at this moment.
-        two_factor = TwoFactor.objects.select_for_update().filter(user=request.user).first()
+        # Locked: an unfinished setup may be confirmed at this moment. Written
+        # first: SQLite has no row locks, and there the write makes others wait.
+        own = TwoFactor.objects.filter(user=request.user)
+        own.update(updated_at=timezone.now())
+        two_factor = own.select_for_update().first()
         if two_factor:
             removal = TwoFactor.objects.filter(pk=two_factor.pk)
             if two_factor.is_confirmed():
