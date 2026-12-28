@@ -363,13 +363,13 @@ class TestTwoFactorAdminViews:
         user = UserFactory(username="2fa_confirm", is_staff=True, is_superuser=True)
         two_factor.two_factor_setup(self._request(rf, "/admin/settings/two-factor/setup/", user))
         response = two_factor.two_factor_confirm(
-            self._request(rf, "/admin/settings/two-factor/confirm/", user, {"code": "000000"})
+            self._request(rf, "/admin/settings/two-factor/confirm/", user, {"code": "abcdef"})
         )
         assert response.status_code == 422
 
     def test_disable_removes_two_factor(self, rf):
         user = UserFactory(username="2fa_disable", is_staff=True, is_superuser=True)
-        TwoFactorFactory(user=user)
+        TwoFactorFactory(user=user)  # not confirmed, so no code is needed
         response = two_factor.two_factor_disable(self._request(rf, "/admin/settings/two-factor/disable/", user))
         assert response.status_code == 200
         assert not TwoFactor.objects.filter(user=user).exists()

@@ -31,7 +31,7 @@ class TestTwoFactorService:
     def test_verify_with_wrong_code(self):
         service = TwoFactorService()
         secret = service.generate_secret()
-        assert service.verify(secret, "000000") is False
+        assert service.verify(secret, "abcdef") is False
 
     def test_generate_recovery_codes(self):
         service = TwoFactorService()

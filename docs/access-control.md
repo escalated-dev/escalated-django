@@ -151,8 +151,9 @@ With `ESCALATED_TWO_FACTOR=true` (after `python manage.py migrate escalated`):
   `403 {"two_factor_required": true}`.
 - The challenge posts `code` or `recovery_code` to the same URL. Success
   cycles the session key, marks the session for that user and returns to the
-  page they asked for. Failure is a validation error on the field sent. Five
-  attempts per user per minute (Django's cache); then 429.
+  page they asked for. Failure is a validation error on the field sent.
+- The challenge and `disable/` share a limit of five attempts per user per
+  minute (Django's cache); then 429.
 - Every login is challenged again: the mark is cleared on Django's
   `user_logged_in` and `user_logged_out` signals.
 - Eight single-use recovery codes are issued at setup; a code that signs
@@ -160,7 +161,9 @@ With `ESCALATED_TWO_FACTOR=true` (after `python manage.py migrate escalated`):
   key derived from `SECRET_KEY`; enrolments stored before are read as they are.
 - Enrolment (`/support/admin/settings/two-factor/`, and `setup/`, `confirm/`,
   `disable/`) is open to every staff user, not only admins, and needs no
-  permission. Confirming marks the session as passed.
+  permission. Confirming marks the session as passed. `disable/` takes a
+  `code` or `recovery_code` and removes the enrolment. An unfinished setup is
+  removed without one.
 - The token API is not session-based and is not challenged.
 
 ### Requiring it

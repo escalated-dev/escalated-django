@@ -10,6 +10,7 @@ import secrets
 import time
 
 import pyotp
+from django.utils import timezone
 
 TRUE_VALUES = {"1", "true", "yes", "on"}
 
@@ -34,7 +35,7 @@ class TwoFactorService:
     def code_step(self, secret, code, now=None):
         """The time step a code is valid for right now (one step of drift either side), or None."""
         code = "".join(str(code or "").split())
-        if len(code) != self.DIGITS or not code.isdigit():
+        if len(code) != self.DIGITS or not (code.isascii() and code.isdigit()):
             return None
         now = int(now if now is not None else time.time())
         totp = pyotp.TOTP(secret, digits=self.DIGITS, interval=self.PERIOD)
@@ -71,17 +72,31 @@ class TwoFactorService:
         return True
 
     def use_recovery_code(self, two_factor, code):
-        """Use a recovery code: True, and it is removed, when it matches one."""
+        """
+        Use a recovery code: True, and it is removed, when it matches one. The
+        stored codes are read again under a lock, so a code works once, also
+        for two requests at the same moment.
+        """
+        from django.db import router, transaction
+
+        from escalated.models import TwoFactor
+
         given = str(code or "").strip().upper()
-        if not given:
+        if not given or not given.isascii():
             return False
-        codes = list(two_factor.recovery_codes or [])
-        for index, candidate in enumerate(codes):
-            if hmac.compare_digest(str(candidate).upper().encode(), given.encode()):
-                codes.pop(index)
-                two_factor.recovery_codes = codes
-                two_factor.save(update_fields=["recovery_codes", "updated_at"])
-                return True
+        with transaction.atomic(using=router.db_for_write(TwoFactor)):
+            stored = TwoFactor.objects.select_for_update().filter(pk=two_factor.pk).first()
+            codes = list(stored.recovery_codes or []) if stored else []
+            for index, candidate in enumerate(codes):
+                if hmac.compare_digest(str(candidate).upper().encode(), given.encode()):
+                    codes.pop(index)
+                    updated = TwoFactor.objects.filter(pk=stored.pk).update(
+                        recovery_codes=codes, updated_at=timezone.now()
+                    )
+                    if updated != 1:
+                        return False
+                    two_factor.recovery_codes = codes
+                    return True
         return False
 
     def generate_recovery_codes(self):
