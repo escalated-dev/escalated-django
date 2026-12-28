@@ -14,6 +14,7 @@ import logging
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
 from django.db import router, transaction
+from django.db.models import F
 from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -142,11 +143,12 @@ def two_factor_disable(request):
     data = _data(request)
     errors = None
     # One transaction, so a code is not used up when the removal fails.
-    with transaction.atomic(using=router.db_for_write(TwoFactor)):
+    database = router.db_for_write(TwoFactor)
+    with transaction.atomic(using=database):
         # Locked: an unfinished setup may be confirmed at this moment. Written
         # first: SQLite has no row locks, and there the write makes others wait.
         own = TwoFactor.objects.filter(user=request.user)
-        own.update(updated_at=timezone.now())
+        own.update(user_id=F("user_id"))
         two_factor = own.select_for_update().first()
         if two_factor:
             removal = TwoFactor.objects.filter(pk=two_factor.pk)
@@ -156,6 +158,7 @@ def two_factor_disable(request):
                 # Not every database locks rows, so a setup confirmed since is left alone.
                 removal = removal.filter(confirmed_at__isnull=True)
             if not errors and not removal.delete()[0]:
+                transaction.set_rollback(True, using=database)
                 errors = {"code": "Two-factor authentication has just changed. Reload the page and try again."}
     if errors:
         if _wants_json(request):

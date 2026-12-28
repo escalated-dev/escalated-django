@@ -78,16 +78,19 @@ class TwoFactorService:
         for two requests at the same moment.
         """
         from django.db import router, transaction
+        from django.db.models import F
 
         from escalated.models import TwoFactor
 
-        given = str(code or "").strip().upper()
-        if not given or not given.isascii():
+        code = str(code or "")
+        given = code.strip().upper()
+        # Checked before upper(), which turns some other characters into ASCII.
+        if not given or not code.isascii():
             return False
         with transaction.atomic(using=router.db_for_write(TwoFactor)):
             row = TwoFactor.objects.filter(pk=two_factor.pk)
             # Written first: SQLite has no row locks, and there the write makes others wait.
-            row.update(updated_at=timezone.now())
+            row.update(user_id=F("user_id"))
             stored = row.select_for_update().first()
             codes = list(stored.recovery_codes or []) if stored else []
             for index, candidate in enumerate(codes):

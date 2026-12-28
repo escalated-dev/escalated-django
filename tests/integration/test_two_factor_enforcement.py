@@ -393,6 +393,22 @@ def test_a_failed_removal_does_not_use_up_the_code(client, settings, kind):
     assert enrolment.recovery_codes == ["CCCC3333-DDDD4444"]
 
 
+def test_a_removal_that_removes_nothing_does_not_use_up_the_code(client, settings, monkeypatch):
+    user, _ = enrolled_client(client, settings)
+    monkeypatch.setattr("django.db.models.query.QuerySet.delete", lambda self: (0, {}))
+    response = post(client, ENROL + "disable/", {"recovery_code": "CCCC3333-DDDD4444"}, json_api=True)
+    monkeypatch.undo()
+    assert response.status_code == 422
+    assert TwoFactor.objects.get(user=user).recovery_codes == ["CCCC3333-DDDD4444"]
+
+
+def test_a_recovery_code_with_a_character_that_uppercases_to_ascii_is_refused():
+    user = staff()
+    enrol(user, recovery=("FFFF3333-DDDD4444",))
+    # U+FB00 uppercases to "FF".
+    assert TwoFactorService().use_recovery_code(TwoFactor.objects.get(user=user), "\ufb00FF3333-DDDD4444") is False
+
+
 def test_lets_an_agent_enrol_with_the_secret_sealed_at_rest(client, settings):
     turn_on(settings)
     agent = staff()
