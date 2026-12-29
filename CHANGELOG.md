@@ -11,7 +11,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- A two-factor or recovery code with non-ASCII characters is refused as not valid. It caused a server error.
+- A two-factor or recovery code with non-ASCII characters other than spaces is refused as not valid. It caused a server error.
 
 ### Upgrading
 

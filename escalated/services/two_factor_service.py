@@ -87,8 +87,9 @@ class TwoFactorService:
         # Checked before upper(), which turns some other characters into ASCII.
         if not given or not code.isascii():
             return False
-        with transaction.atomic(using=router.db_for_write(TwoFactor)):
-            row = TwoFactor.objects.filter(pk=two_factor.pk)
+        db = router.db_for_write(TwoFactor, instance=two_factor)
+        with transaction.atomic(using=db):
+            row = TwoFactor.objects.using(db).filter(pk=two_factor.pk)
             # Written first: SQLite has no row locks, and there the write makes others wait.
             row.update(user_id=F("user_id"))
             stored = row.select_for_update().first()
@@ -96,7 +97,7 @@ class TwoFactorService:
             for index, candidate in enumerate(codes):
                 if hmac.compare_digest(str(candidate).upper().encode(), given.encode()):
                     codes.pop(index)
-                    updated = TwoFactor.objects.filter(pk=stored.pk).update(
+                    updated = TwoFactor.objects.using(db).filter(pk=stored.pk).update(
                         recovery_codes=codes, updated_at=timezone.now()
                     )
                     if updated != 1:
