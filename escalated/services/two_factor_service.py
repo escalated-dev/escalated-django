@@ -82,11 +82,11 @@ class TwoFactorService:
 
         from escalated.models import TwoFactor
 
-        code = str(code or "")
-        given = code.strip().upper()
+        given = str(code or "").strip()
         # Checked before upper(), which turns some other characters into ASCII.
-        if not given or not code.isascii():
+        if not given or not given.isascii():
             return False
+        given = given.upper()
         db = router.db_for_write(TwoFactor, instance=two_factor)
         with transaction.atomic(using=db):
             row = TwoFactor.objects.using(db).filter(pk=two_factor.pk)
