@@ -190,7 +190,9 @@ def test_accepts_a_recovery_code_once(client, settings):
     assert TwoFactor.objects.get(user=user).recovery_codes == ["CCCC3333-DDDD4444"]
 
 
-def test_throttles_the_verify_route(client, settings):
+def test_throttles_the_verify_route(client, settings, monkeypatch):
+    now = timezone.now()
+    monkeypatch.setattr("escalated.views.two_factor.timezone.now", lambda: now)
     turn_on(settings)
     user = staff()
     wrong = wrong_code(enrol(user))
