@@ -21,6 +21,10 @@ class ChatNotWaiting(ValidationError):
     """Somebody else took the chat, or it ended, before this agent could."""
 
 
+class ChatChanged(ValidationError):
+    """The chat ended, or went back to the queue, before it could be transferred."""
+
+
 class ChatSessionService:
     """Service for managing live chat sessions."""
 
@@ -81,7 +85,9 @@ class ChatSessionService:
         ticket = session.ticket
         with transaction.atomic(using=router.db_for_write(Ticket)):
             # One statement, so of two agents accepting at once only one matches.
-            taken = ChatSession.objects.filter(pk=session.pk, status=ChatSession.Status.WAITING).update(
+            # Unscoped: the agent was checked above, and somebody who transfers
+            # a chat may not see its new department.
+            taken = ChatSession._base_manager.filter(pk=session.pk, status=ChatSession.Status.WAITING).update(
                 agent=agent, status=ChatSession.Status.ACTIVE, updated_at=timezone.now()
             )
             if not taken:
@@ -149,13 +155,17 @@ class ChatSessionService:
             ticket.department = to_department
             ticket_fields.append("department")
         ticket_fields.append("assigned_to")
-        session.agent = to_agent
         ticket.assigned_to = to_agent
+        changes = {"agent": to_agent, "updated_at": timezone.now()}
         if to_agent is None:
-            session.status = ChatSession.Status.WAITING
+            changes["status"] = ChatSession.Status.WAITING
         with transaction.atomic(using=router.db_for_write(Ticket)):
-            session.save(update_fields=["agent", "status", "updated_at"])
+            # Only while the chat is still in the state it was read in.
+            if not ChatSession._base_manager.filter(pk=session.pk, status=session.status).update(**changes):
+                raise ChatChanged("Chat is not active")
             ticket.save(update_fields=ticket_fields)
+        for name, value in changes.items():
+            setattr(session, name, value)
 
         chat_transferred.send(
             sender=ChatSession,

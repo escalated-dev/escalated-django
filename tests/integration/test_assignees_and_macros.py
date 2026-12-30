@@ -9,7 +9,8 @@ from django.urls import reverse
 
 from escalated.access import required_for
 from escalated.models import ApiToken, ChatSession, Macro, Permission, Role, Ticket, TicketStatus
-from escalated.services.chat_session_service import ChatNotWaiting, ChatSessionService
+from escalated.services.chat_session_service import ChatChanged, ChatNotWaiting, ChatSessionService
+from escalated.ticket_access import ticket_access
 from tests.factories import DepartmentFactory, TicketFactory, UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -199,3 +200,33 @@ def test_a_chat_stays_waiting_when_its_ticket_cannot_be_assigned(agent):
 
     session.refresh_from_db()
     assert (session.status, session.agent) == (ChatSession.Status.WAITING, None)
+
+
+def test_a_chat_moved_out_of_sight_is_routed_to_an_agent_there(settings):
+    settings.ESCALATED = {**getattr(settings, "ESCALATED", {}), "VISIBILITY": "department"}
+    here, there = DepartmentFactory(), DepartmentFactory()
+    sender, target = UserFactory(username="sender"), UserFactory(username="target")
+    here.agents.add(sender)
+    there.agents.add(target)
+    _, session = ChatSessionService().start_chat(name="Guest", email="guest@example.com", department=here)
+    ChatSessionService().assign_agent(session, sender)
+
+    routed = "escalated.services.chat_routing_service.ChatRoutingService.find_available_agent"
+    with ticket_access(sender), patch(routed, return_value=target):
+        ChatSessionService().transfer_chat(session, from_agent=sender, to_department=there)
+
+    session.refresh_from_db()
+    assert (session.status, session.agent) == (ChatSession.Status.ACTIVE, target)
+
+
+def test_a_chat_that_ended_meanwhile_is_not_transferred(agent):
+    _, session = ChatSessionService().start_chat(name="Guest", email="guest@example.com")
+    ChatSessionService().assign_agent(session, agent)
+    stale = ChatSession.objects.get(pk=session.pk)
+    ChatSessionService().end_chat(session, ended_by=agent)
+
+    with pytest.raises(ChatChanged):
+        ChatSessionService().transfer_chat(stale, from_agent=agent, to_agent=UserFactory(username="second"))
+
+    session.refresh_from_db()
+    assert (session.status, session.agent) == (ChatSession.Status.ENDED, agent)

@@ -123,7 +123,14 @@ def test_a_lost_connection_leaves_the_rest_unread(mailbox):
 
 
 def test_an_unreadable_message_is_recorded_and_does_not_block_the_queue(mailbox, monkeypatch):
-    mailbox.messages[b"1"] = None
+    parse = IMAPAdapter._parse_raw_email
+
+    def broken_first(self, raw):
+        if "First" in raw:
+            raise ValueError("bad header")
+        return parse(self, raw)
+
+    monkeypatch.setattr(IMAPAdapter, "_parse_raw_email", broken_first)
     poll(limit=1)
     record = InboundEmail.objects.get()
     assert record.status == "failed"
@@ -167,6 +174,20 @@ def test_a_message_left_pending_is_taken_over_later(mailbox):
     assert mailbox.seen == [b"1"]
     assert record.status == "processed"
     assert Ticket.objects.count() == 1
+
+
+def test_mail_the_server_does_not_hand_over_stays_unread(mailbox, monkeypatch):
+    mailbox.messages[b"1"] = None
+    output = poll(limit=1)
+    assert mailbox.seen == [b"2"]  # The refused one does not use up the limit.
+    assert "Left unread: IMAP UID 1" in output
+    assert InboundEmail.objects.count() == 1
+
+    mailbox.messages = {b"1": None, b"2": None, b"3": None}
+    mailbox.seen, mailbox.fetched = [], []
+    monkeypatch.setattr(IMAPAdapter, "REFUSED_LIMIT", 2)
+    poll()
+    assert mailbox.fetched == [b"1", b"2"]
 
 
 def make_stale():

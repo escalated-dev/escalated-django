@@ -1,12 +1,17 @@
 import uuid
+from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
-from django.db import connection
+from django.db import OperationalError, connection
+from django.test import RequestFactory
+from django.utils import timezone
 
 from escalated.mail.inbound_message import InboundMessage
 from escalated.mail.message_id_util import build_reply_to
 from escalated.models import InboundEmail, Reply, Ticket
 from escalated.services.inbound_email_service import InboundEmailService
+from escalated.views.inbound import inbound_webhook
 from tests.factories import DepartmentFactory, TicketFactory, UserFactory
 
 SECRET = "test-secret"
@@ -195,3 +200,58 @@ class TestWithInboundSecret:
         assert inbound.ticket_id == ticket.pk
         assert inbound.reply.author == requester
         assert ticket.status == Ticket.Status.REOPENED
+
+
+@pytest.mark.django_db
+def test_a_webhook_is_asked_to_retry_while_its_message_is_pending(escalated_settings):
+    escalated_settings.ESCALATED = {**escalated_settings.ESCALATED, "INBOUND_EMAIL_ENABLED": True}
+    mail = message()
+    InboundEmail.objects.create(message_id=mail.message_id, from_email="", to_email="", subject="", adapter="mailgun")
+
+    with patch("escalated.views.inbound.get_adapter") as adapter:
+        adapter.return_value.parse_request.return_value = mail
+
+        def deliver():
+            return inbound_webhook(RequestFactory().post("/"), "mailgun").status_code
+
+        assert deliver() == 503
+        InboundEmail.objects.update(updated_at=timezone.now() - timedelta(minutes=11))
+        assert deliver() == 200
+    assert Ticket.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_a_late_database_error_is_raised_only_when_a_retry_is_recognised(escalated_settings):
+    with patch.object(InboundEmailService, "_handle_attachments", side_effect=OperationalError("gone")):
+        assert process(message(message_id="")).status == "processed"
+        with pytest.raises(OperationalError):
+            process(message())
+
+    assert Ticket.objects.count() == 2
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("is_reply", [False, True])
+def test_a_worker_that_lost_its_record_saves_nothing(escalated_settings, requester, is_reply):
+    mail = message()
+    if is_reply:
+        ticket = process(message()).ticket
+        mail = message(subject=f"Re: [{ticket.reference}]")
+    tickets = Ticket.objects.count()
+    find = InboundEmailService._find_ticket
+    results = []
+
+    def stall(msg):
+        if not results:
+            results.append(None)
+            InboundEmail.objects.filter(message_id=mail.message_id).update(
+                updated_at=timezone.now() - timedelta(minutes=11)
+            )
+            results[0] = process(mail)
+        return find(msg)
+
+    with patch.object(InboundEmailService, "_find_ticket", side_effect=stall):
+        late = process(mail)
+
+    assert (late.ticket_id, late.status) == (results[0].ticket_id, "processed")
+    assert (Ticket.objects.count(), Reply.objects.count()) == ((tickets, 1) if is_reply else (1, 0))

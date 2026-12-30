@@ -112,12 +112,14 @@ class Command(BaseCommand):
 
     def _process(self, service, message, error, mailbox_id):
         """Process one message and return its record, or None when nothing could be recorded."""
+        from escalated.mail.adapters.imap import MessageNotDownloaded
+
         try:
             if message is None:
                 raise error or ValueError("Unreadable message.")
             inbound = service.process(message, adapter_name="imap")
-        except service.RETRYABLE as exc:
-            logger.error(f"Database error on IMAP message ({mailbox_id}), it stays unread: {exc}")
+        except (MessageNotDownloaded, *service.RETRYABLE) as exc:
+            logger.error(f"IMAP message ({mailbox_id}) stays unread: {exc}")
             self.stdout.write(self.style.ERROR(f"  Left unread: {mailbox_id} ({exc})"))
             return None
         except Exception as exc:  # noqa: BLE001 - one message must not stop the others

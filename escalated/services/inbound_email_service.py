@@ -1,3 +1,4 @@
+import contextlib
 import html as html_module
 import logging
 import os
@@ -31,6 +32,10 @@ logger = logging.getLogger("escalated")
 
 # Pattern to match ticket references in subject lines, e.g. [ESC-A1B2C3]
 REFERENCE_PATTERN = re.compile(r"\[([A-Za-z]+-[A-Za-z0-9]+)\]")
+
+
+class InboundEmailTakenOver(Exception):
+    """Another worker has claimed the record of the message being processed."""
 
 
 class InboundEmailService:
@@ -159,6 +164,8 @@ class InboundEmailService:
         Raises OperationalError or InterfaceError when the database fails for
         a moment. Nothing is recorded then, or, once the ticket or reply is
         saved, a pending record that names it. The mail should be offered again.
+        One without a Message-ID could not be recognised then, so once its
+        ticket or reply is saved the error is only logged.
         """
         fields = {
             "from_email": message.from_email,
@@ -182,6 +189,7 @@ class InboundEmailService:
         else:
             inbound = InboundEmail.objects.create(message_id=None, **fields)
 
+        claimed_at = inbound.updated_at
         try:
             # A reply sent to a staff member's own Reply-To. Handled completely
             # here: it either posts on the ticket as that staff member or is
@@ -197,14 +205,27 @@ class InboundEmailService:
                 f"Inbound email processed: {message.from_email} -> "
                 f"ticket {ticket.reference}" + (f" (reply #{reply.pk})" if reply else " (new ticket)")
             )
-        except InboundEmailService.RETRYABLE:
+        except InboundEmailTakenOver:
+            logger.warning(f"Inbound email {inbound.pk} was taken over by another worker")
+            inbound.refresh_from_db()
+        except InboundEmailService.RETRYABLE as exc:
             # Without the record, the next delivery of this mail starts afresh.
-            InboundEmail.objects.filter(
-                pk=inbound.pk, status=InboundEmail.Status.PENDING, ticket__isnull=True, reply__isnull=True
-            ).delete()
-            raise
+            unsaved = InboundEmail.objects.filter(
+                pk=inbound.pk, updated_at=claimed_at, status=InboundEmail.Status.PENDING, ticket__isnull=True
+            )
+            try:
+                saved = not unsaved.delete()[0]
+            except InboundEmailService.RETRYABLE:
+                saved = inbound.ticket_id is not None
+            if (message.message_id or "").strip() or not saved:
+                raise
+            logger.error(f"Inbound email {inbound.pk} without a Message-ID was saved, but not finished: {exc}")
+            with contextlib.suppress(*InboundEmailService.RETRYABLE):
+                inbound.mark_processed(inbound.ticket, inbound.reply)
         except Exception as exc:
-            inbound.mark_failed(str(exc))
+            # Not when another worker has taken the record over since.
+            if InboundEmail.objects.filter(pk=inbound.pk, updated_at=inbound.updated_at).exists():
+                inbound.mark_failed(str(exc))
             logger.error(f"Failed to process inbound email from {message.from_email}: {exc}")
 
         return inbound
@@ -259,12 +280,24 @@ class InboundEmailService:
 
     @staticmethod
     def _link(inbound: InboundEmail, ticket=None):
-        """An ``on_saved`` callback that names the new ticket, or reply on ``ticket``, on the record."""
+        """
+        An ``on_saved`` callback that names the new ticket, or reply on
+        ``ticket``, on the record. When another worker has taken the record
+        over since, it raises, which undoes the new ticket or reply.
+        """
 
         def save(row):
-            inbound.ticket = ticket or row
-            inbound.reply = row if ticket else None
-            inbound.save(update_fields=["ticket", "reply", "updated_at"])
+            links = {"ticket": ticket or row, "reply": row if ticket else None, "updated_at": timezone.now()}
+            held = InboundEmail.objects.filter(
+                pk=inbound.pk,
+                updated_at=inbound.updated_at,
+                status=InboundEmail.Status.PENDING,
+                ticket__isnull=True,
+            )
+            if not held.update(**links):
+                raise InboundEmailTakenOver
+            for name, value in links.items():
+                setattr(inbound, name, value)
 
         return save
 

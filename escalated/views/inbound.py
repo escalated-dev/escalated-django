@@ -30,7 +30,8 @@ def inbound_webhook(request, adapter_name):
         adapter_name: Name of the adapter (e.g. 'mailgun', 'postmark', 'ses')
 
     Returns:
-        200 on success, 400/403 on invalid input, 500 on retryable storage errors.
+        200 on success, 400/403 on invalid input, 500 on retryable storage errors,
+        503 while the same message is still being processed.
     """
     # Check if inbound email processing is enabled
     if not get_setting("INBOUND_EMAIL_ENABLED"):
@@ -75,5 +76,9 @@ def inbound_webhook(request, adapter_name):
         # (the error is logged and stored in the InboundEmail record)
         logger.error(f"Inbound email processing failed but returning 200 to prevent retry: {inbound.error_message}")
         return HttpResponse("Accepted", status=200)
+    elif inbound.status == "pending":
+        # Another worker has it, or died with it. Asked again later, it is
+        # finished or taken over.
+        return HttpResponse("Still being processed.", status=503)
     else:
         return HttpResponse("Accepted", status=200)

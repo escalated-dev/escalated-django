@@ -15,6 +15,10 @@ from escalated.mail.inbound_message import InboundMessage
 logger = logging.getLogger("escalated")
 
 
+class MessageNotDownloaded(Exception):
+    """The server did not hand over the message; it may on a later poll."""
+
+
 class IMAPAdapter(BaseAdapter):
     """
     Adapter for polling an IMAP mailbox for inbound emails.
@@ -74,6 +78,10 @@ class IMAPAdapter(BaseAdapter):
         except (imaplib.IMAP4.error, OSError) as exc:
             raise ConnectionError(f"Failed to connect to IMAP server {host}:{port}: {exc}") from exc
 
+    # Messages the server does not hand over before a poll stops. They do not
+    # count against its limit, so they cannot keep it from those behind them.
+    REFUSED_LIMIT = 50
+
     def fetch_messages(self) -> list[InboundMessage]:
         """
         Fetch the unread messages and mark each one read. Use :meth:`poll` to
@@ -100,7 +108,8 @@ class IMAPAdapter(BaseAdapter):
         time, oldest first. A message is downloaded only when its turn comes,
         and marked read only when ``handle`` returns True. One that cannot be
         read is passed as None with the error. ``mailbox_id`` names the message
-        in the mailbox.
+        in the mailbox. One the server does not hand over is passed as None
+        with MessageNotDownloaded and stays unread.
 
         A lost connection raises and leaves the remaining messages unread. A
         server that refuses to mark messages read raises after the last one.
@@ -132,17 +141,23 @@ class IMAPAdapter(BaseAdapter):
             logger.info(f"Found {len(uids)} unread message(s) in IMAP mailbox")
 
             refused = []
-            for uid in uids[:limit]:
+            taken = not_downloaded = 0
+            for uid in uids:
+                if taken == limit or not_downloaded == self.REFUSED_LIMIT:
+                    break
                 number = uid.decode("ascii", "replace")
                 mailbox_id = f"IMAP UID {number}" + (f", UIDVALIDITY {validity}" if validity else "")
                 message = error = None
                 # PEEK leaves the message unread. A lost connection is not
                 # this message's fault, so it is not caught here.
                 status, parts = conn.uid("FETCH", uid, "(BODY.PEEK[])")
+                raw = next((part[1] for part in parts or [] if isinstance(part, tuple)), None)
+                if status != "OK" or raw is None:
+                    not_downloaded += 1
+                    handle(None, MessageNotDownloaded("The message could not be downloaded."), mailbox_id)
+                    continue
+                taken += 1
                 try:
-                    raw = next((part[1] for part in parts or [] if isinstance(part, tuple)), None)
-                    if status != "OK" or raw is None:
-                        raise ValueError("The message could not be downloaded.")
                     if isinstance(raw, bytes):
                         raw = raw.decode("utf-8", errors="replace")
                     message = self._parse_raw_email(raw)

@@ -8,7 +8,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -208,3 +208,37 @@ def test_a_due_newsletter_another_run_has_started_is_not_started_again(newslette
         call_command("dispatch_newsletters")
 
     assert started in ([(first.pk, "sending")], [(second.pk, "sending")])
+
+
+def test_a_raw_ampersand_in_a_link_keeps_its_parameter(client, delivery):
+    raw = "https://landing.example/?a=1&region=ca&copy=2"
+    body = f'<a href="{raw}">1</a><a href="{raw.replace("&", "&#38;")}">2</a>'
+    Newsletter.objects.update(body_markdown=body)
+
+    query = mailed_link(delivery).split("?", 1)[1]
+    url = reverse("escalated:newsletters_public_click", args=[delivery.tracking_token])
+    assert client.get(f"{url}?{query}")["Location"] == raw
+    rendered = NewsletterRenderer().render(delivery)
+    links = re.findall(r'href="([^"]*/escalated/n/c/[^"]*)"', rendered)
+    assert len(links) == 2 and links[0] == links[1]
+
+
+def test_a_newsletter_that_cannot_be_started_does_not_hold_up_the_rest(newsletter):
+    due = timezone.now() - timedelta(minutes=1)
+    bad, good = newsletter("scheduled", scheduled_at=due), newsletter("scheduled", scheduled_at=due)
+    plan = NewsletterPlanner.plan
+
+    def fail_first(self, nl):
+        if nl.pk == bad.pk:
+            raise RuntimeError("broken segment")
+        plan(self, nl)
+
+    dispatch = "escalated.management.commands.dispatch_newsletters.NewsletterDispatcher.dispatch_batch"
+    with patch.object(NewsletterPlanner, "plan", fail_first), patch(dispatch) as batch:
+        with pytest.raises(CommandError, match=str(bad.pk)):
+            call_command("dispatch_newsletters")
+
+    batch.assert_called_once()
+    bad.refresh_from_db()
+    good.refresh_from_db()
+    assert (bad.status, good.status) == ("scheduled", "sending")

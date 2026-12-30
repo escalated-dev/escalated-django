@@ -31,6 +31,10 @@ All notable changes to this project will be documented in this file.
 - Incoming HTML mail with malformed `<![...]>` sections is accepted. It was recorded as failed.
 - With roles and permissions on, applying a macro needs `macro.view`, `ticket.edit` and the permission of each action, as documented. It asked for `macro.manage`, which the Agent role does not have.
 
+- Inbound mail webhooks answer 500 on a temporary database error and 503 while the same message is still being processed, so the mail provider tries again. The mail was recorded as failed before.
+- Mail that the IMAP server does not hand over stays unread for a later poll.
+- A newsletter that cannot be started no longer holds up the others. `dispatch_newsletters` logs it, sends the rest and ends with an error.
+
 ### Upgrading
 
 - This release adds no database migrations and no required settings.

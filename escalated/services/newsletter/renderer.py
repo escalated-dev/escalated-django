@@ -26,6 +26,7 @@ ALLOWED_SCHEMES = {"http", "https", "mailto", "tel"}
 # characters before links were signed, so the length tells the two apart.
 SIGNED_TOKEN_LENGTH = 39
 
+_AMPERSAND = re.compile(r"&(?:amp|#0*38|#x0*26);", re.IGNORECASE)
 _LINK = re.compile(r'(<a\s[^>]*\bhref=)(["\'])(.*?)\2', re.IGNORECASE)
 
 
@@ -185,7 +186,9 @@ class NewsletterRenderer:
                 return match.group(0)
             if not signed:
                 return match.group(0)
-            target = html.unescape(href)
+            # Only the ampersand: html.unescape() would also read the start of
+            # a raw "&region=" as an entity.
+            target = _AMPERSAND.sub("&", href)
             encoded = base64.urlsafe_b64encode(target.encode()).decode().rstrip("=")
             signature = click_signature(delivery.tracking_token, target)
             tracked = f"{self._base_url()}/escalated/n/c/{delivery.tracking_token}?u={encoded}&s={signature}"
