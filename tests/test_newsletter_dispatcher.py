@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 import pytest
 from django.core import mail
+from django.db import connection
 from django.utils import timezone
 
 from escalated.models import Contact, Newsletter, NewsletterDelivery, NewsletterList
@@ -145,6 +146,65 @@ class TestNewsletterDispatcher:
         NewsletterDispatcher().dispatch_batch()
         newsletter.refresh_from_db()
         assert newsletter.status == "paused"
+
+    def test_paused_newsletters_are_not_mailed_and_a_claim_goes_to_one_run(self, newsletter):
+        paused = Newsletter.objects.create(
+            subject="Paused", from_email="s@example.com", target_list_id=newsletter.target_list_id, status="paused"
+        )
+        contact = Contact.objects.create(email="c@example.com")
+        for nl, address in ((paused, "p@example.com"), (newsletter, "a@example.com"), (newsletter, "b@example.com")):
+            NewsletterDelivery.objects.create(
+                newsletter_id=nl.id,
+                contact_id=contact.id,
+                email_at_send=address,
+                status="pending",
+                tracking_token=address.ljust(39, "p"),
+            )
+        send = NewsletterDispatcher._dispatch_one
+
+        def overlapped(dispatcher, delivery):
+            # While this run sends its first message, its other claims expire
+            # and a second run sends them.
+            if delivery.email_at_send == "a@example.com":
+                NewsletterDelivery.objects.filter(status="queued").exclude(id=delivery.id).update(
+                    claimed_at=timezone.now() - timedelta(hours=1)
+                )
+                with patch.object(NewsletterDispatcher, "_dispatch_one", send):
+                    NewsletterDispatcher().dispatch_batch()
+            send(dispatcher, delivery)
+
+        with patch.object(NewsletterDispatcher, "_dispatch_one", overlapped):
+            NewsletterDispatcher().dispatch_batch()
+
+        assert sorted(message.to[0] for message in mail.outbox) == ["a@example.com", "b@example.com"]
+        assert NewsletterDelivery.objects.get(newsletter_id=paused.id).status == "pending"
+
+    def test_a_retry_that_was_put_off_meanwhile_is_not_claimed(self, newsletter):
+        contact = Contact.objects.create(email="r@example.com")
+        delivery = NewsletterDelivery.objects.create(
+            newsletter_id=newsletter.id,
+            contact_id=contact.id,
+            email_at_send=contact.email,
+            status="pending",
+            tracking_token="retry".ljust(39, "r"),
+        )
+        put_off = []
+
+        def fail_elsewhere(execute, sql, params, many, context):
+            # Another run tries it, and fails, just before this one claims it.
+            if not put_off and sql.startswith("UPDATE") and "queued" in params and "pending" in params:
+                if params.index("queued") < params.index("pending"):
+                    put_off.append(True)
+                    NewsletterDelivery.objects.filter(id=delivery.id).update(
+                        attempt_count=1, next_attempt_at=timezone.now() + timedelta(minutes=1)
+                    )
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(fail_elsewhere):
+            NewsletterDispatcher().dispatch_batch()
+
+        assert put_off
+        assert mail.outbox == []
 
     def test_failure_backoff(self, newsletter):
         contact = Contact.objects.create(email="fail@example.com")

@@ -4,7 +4,7 @@ import re as re_module
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, Max, Q
@@ -16,7 +16,7 @@ from django.utils.text import slugify
 from django.utils.translation import gettext as _
 
 from escalated import scheduler
-from escalated.access import feature_enabled, feature_required
+from escalated.access import feature_enabled, feature_required, forbidden
 from escalated.event_names import canonical_events
 from escalated.kb_guards import require_kb_enabled
 from escalated.mail.threading import get_inbound_secret
@@ -90,6 +90,7 @@ from escalated.serializers import (
 )
 from escalated.services.ticket_service import TicketService
 from escalated.support import inbound_email_settings, secret_mask
+from escalated.ticket_access import ensure_assignable
 from escalated.user_keys import user_pk
 from escalated.widget_embed import WidgetOrigins
 
@@ -416,6 +417,7 @@ def tickets_assign(request, ticket_id):
         except User.DoesNotExist:
             return HttpResponseNotFound(_("Agent not found"))
 
+        ensure_assignable(agent, ticket)
         service = TicketService()
         service.assign(ticket, request.user, agent)
 
@@ -1553,6 +1555,7 @@ def tickets_bulk_action(request):
                 if value:
                     try:
                         agent = User.objects.get(pk=user_pk(value))
+                        ensure_assignable(agent, ticket)
                         service.assign(ticket, user, agent)
                     except (User.DoesNotExist, ValidationError):
                         continue
@@ -1614,7 +1617,10 @@ def tickets_apply_macro(request, ticket_id):
     from escalated.services.macro_service import MacroService
 
     macro_service = MacroService()
-    macro_service.apply(macro, ticket, request.user)
+    try:
+        macro_service.apply(macro, ticket, request.user)
+    except PermissionDenied as exc:
+        return forbidden(request, str(exc))
 
     return redirect("escalated:admin_tickets_show", ticket_id=ticket_id)
 

@@ -232,7 +232,7 @@ class TestChat:
         assert api(client, "POST", f"/chat/{chat['id']}/messages", {"body": "Hello"}).status_code == 200
 
         session = ChatSession.objects.get(customer_session_id=hash_token(chat["id"]))
-        agent = UserFactory(first_name="Sam", last_name="Agent")
+        agent = UserFactory(first_name="Sam", last_name="Agent", is_staff=True)
         ChatSessionService().assign_agent(session, agent)
         ChatSessionService().send_message(session, body="How can I help?", sender=agent, sender_type="agent")
         Reply.objects.create(ticket=session.ticket, author=agent, body="secret", is_internal_note=True)

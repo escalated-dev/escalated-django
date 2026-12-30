@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from django.core.management import call_command
+from django.test import Client
 from lxml import etree
 from signxml import XMLSigner
 
@@ -228,12 +229,52 @@ def post_acs(client, xml):
     return client.post("/support/sso/saml/acs/", {"SAMLResponse": base64.b64encode(xml.encode()).decode()})
 
 
-def test_saml_signs_in_the_matched_user(client, saml, alice):
+def test_saml_signs_in_the_matched_user(client, saml, settings, alice):
     request_id = start(client)
-    res = post_acs(client, response(sign(assertion(request_id)), request_id))
+    # The IdP's cross-site POST carries no session cookie.
+    poster = Client()
+    res = post_acs(poster, response(sign(assertion(request_id)), request_id))
     assert res.status_code == 302
-    assert res["Location"] == "/support/agent/"
+    # CSRF middleware may set its cookies; the session is what signs in.
+    assert settings.SESSION_COOKIE_NAME not in res.cookies
+    assert signed_in(poster) is None
+    assert "alice" not in res["Location"]
+    assert signed_in(client) is None
+
+    done = client.get(res["Location"])
+    assert done.status_code == 302
+    assert done["Location"] == "/support/agent/"
     assert signed_in(client) == str(alice.pk)
+    client.logout()
+    assert refused(client.get(res["Location"]))
+
+
+def test_saml_signs_in_only_the_browser_that_started(client, saml, alice):
+    request_id = start(client)
+    answer = response(sign(assertion(request_id)), request_id)
+
+    victim = Client()
+    start(victim)
+    res = post_acs(victim, answer)
+    assert signed_in(victim) is None
+    assert refused(victim.get(res["Location"]))
+    assert signed_in(victim) is None
+    assert refused(client.get("/support/sso/complete/?token=x"))
+
+
+def test_saml_works_with_a_strict_session_cookie(client, saml, settings, alice):
+    settings.SESSION_COOKIE_SAMESITE = "Strict"
+    request_id = start(client)
+    res = post_acs(Client(), response(sign(assertion(request_id)), request_id))
+    assert res.status_code == 200
+    client.get(res.content.decode().split('<a href="', 1)[1].split('"', 1)[0])
+    assert signed_in(client) == str(alice.pk)
+
+
+def test_an_email_that_matches_several_users_is_refused(client, jwt_sso, alice):
+    UserFactory(username="alice2", email=alice.email.upper())
+    assert refused(callback(client, token()))
+    assert signed_in(client) is None
 
 
 def test_saml_serves_sp_metadata(client, saml):
@@ -278,6 +319,12 @@ def test_saml_refuses(client, saml, why):
         configure(**overrides)
     res = post_acs(client, build(request_id))
     assert refused(res), res.content
+    assert signed_in(client) is None
+
+
+def test_saml_refuses_a_request_id_that_stands_only_on_the_response(client, saml, settings, alice):
+    turn_on(settings, allow_idp_initiated=True)
+    assert refused(post_acs(client, response(sign(assertion(None)), start(client))))
     assert signed_in(client) is None
 
 

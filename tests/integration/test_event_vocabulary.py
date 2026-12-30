@@ -97,7 +97,7 @@ def test_a_legacy_webhook_subscription_still_receives_the_event():
     webhook = WebhookFactory(events=["internal_note.added"], active=True)
     with (
         patch("escalated.outbound_security.socket.getaddrinfo", return_value=PUBLIC_ADDRINFO),
-        patch("escalated.services.webhook_dispatcher.requests.post") as post,
+        patch("escalated.outbound_security.requests.Session.post") as post,
     ):
         post.return_value = MagicMock(status_code=200, text="OK", ok=True)
         TicketService().add_note(TicketFactory(), UserFactory(), "Checked the logs")

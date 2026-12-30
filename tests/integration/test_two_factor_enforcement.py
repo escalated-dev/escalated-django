@@ -11,6 +11,8 @@ import time
 
 import pyotp
 import pytest
+from django.contrib.auth.models import AnonymousUser
+from django.contrib.sessions.backends.db import SessionStore
 from django.core.cache import cache
 from django.core.management import call_command
 from django.db import connection
@@ -19,6 +21,8 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
+from escalated.access import mark_two_factor_passed
+from escalated.bridge.route_registrar import RouteRegistrar
 from escalated.models import EscalatedSetting, TwoFactor
 from escalated.services.two_factor_service import TwoFactorService
 from tests.factories import ApiTokenFactory, DepartmentFactory, TicketFactory, UserFactory
@@ -500,3 +504,73 @@ def test_reset_command_removes_an_enrolment():
     enrol(user)
     call_command("reset_two_factor", user.username)
     assert not TwoFactor.objects.filter(user=user).exists()
+
+
+# --- SDK plugin pages and endpoints ------------------------------------------------
+
+
+class _PluginBridge:
+    def __init__(self):
+        self.calls = []
+
+    def call_endpoint(self, plugin, method, path, request):
+        self.calls.append(request)
+        return {"ok": True}
+
+    def call_webhook(self, plugin, method, path, body, headers, transport=None):
+        self.calls.append({"headers": headers})
+        return {"ok": True}
+
+
+def _plugin_views(bridge):
+    registrar = RouteRegistrar(bridge)
+    registrar.register_all(
+        {
+            "crm": {
+                "pages": [{"route": "settings", "component": "Settings"}],
+                "endpoints": {"GET /contacts": {}},
+                "webhooks": {"GET /incoming": {}},
+            }
+        }
+    )
+    return [pattern.callback for pattern in registrar.get_url_patterns()]
+
+
+def _plugin_request(rf, user, **headers):
+    request = rf.get("/support/plugin", HTTP_ACCEPT="application/json", **headers)
+    request.user = user
+    request.session = SessionStore()
+    return request
+
+
+def test_plugin_pages_and_endpoints_ask_for_the_challenge(rf, settings):
+    turn_on(settings)
+    user = staff("admin")
+    enrol(user)
+    bridge = _PluginBridge()
+    page, endpoint, webhook = _plugin_views(bridge)
+
+    for view in (page, endpoint):
+        response = view(_plugin_request(rf, user))
+        assert response.status_code == 403
+        assert json.loads(response.content)["two_factor_required"] is True
+    assert bridge.calls == []
+
+    request = _plugin_request(rf, user)
+    mark_two_factor_passed(request, user)
+    assert endpoint(request).status_code == 200
+    # Webhooks are public: other services call them.
+    assert webhook(_plugin_request(rf, AnonymousUser())).status_code == 200
+
+
+def test_plugins_do_not_get_the_callers_credentials(rf):
+    bridge = _PluginBridge()
+    _, endpoint, webhook = _plugin_views(bridge)
+    headers = {"HTTP_COOKIE": "sessionid=abc", "HTTP_AUTHORIZATION": "Bearer abc", "HTTP_X_SIGNATURE": "kept"}
+    endpoint(_plugin_request(rf, staff("admin"), **headers))
+    webhook(_plugin_request(rf, AnonymousUser(), **headers))
+
+    for call in bridge.calls:
+        assert call["headers"]["X-Signature"] == "kept"
+        assert not {"Cookie", "Authorization"} & set(call["headers"])
+    assert len(bridge.calls) == 2

@@ -26,4 +26,13 @@ from escalated.services.newsletter import NewsletterDispatcher
 NewsletterDispatcher().dispatch_batch()
 ```
 
+A newsletter can be edited while it is a draft or scheduled, and no longer
+once sending has started. Changing a scheduled one needs the permission to send.
+
+Links in sent mail go through `/n/c/...` to count clicks and carry a signature
+made with `SECRET_KEY`. When you change the key, keep the old one in
+`SECRET_KEY_FALLBACKS` so links in mail already sent keep working. Previews and
+the view-in-browser page link straight to the target, so clicks there are not
+counted.
+
 Custom themes go in `escalated/templates/escalated/newsletter_themes/<slug>.html`. The context receives `subject`, `body` (pre-rendered safe HTML), `unsubscribe_url`, `view_in_browser_url`, and `brand`.

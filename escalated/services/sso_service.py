@@ -9,6 +9,8 @@ SsoValidationError, whose message is for the log, never for the user.
 """
 
 import base64
+import hashlib
+import json
 import os
 import re
 import secrets
@@ -28,6 +30,12 @@ EMAIL = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 TRUE_VALUES = {"1", "true", "yes", "on"}
 # How long an AuthnRequest ID stays answerable, in seconds.
 SAML_REQUEST_TTL = 600
+# The session's SAML requests (ID to expiry), started in this browser.
+SAML_PENDING = "escalated_sso_saml_requests"
+# Sign-ins one browser may have open.
+MAX_PENDING = 5
+# How long the link that finishes a sign-in works, in seconds.
+HANDOFF_TTL = 120
 
 
 class SsoValidationError(Exception):
@@ -54,6 +62,10 @@ def truthy(value):
 
 
 class SsoService:
+    # The request the last validated SAML response answers, None when the IdP
+    # started the sign-in.
+    saml_request_id = None
+
     CONFIG_KEYS = [
         "sso_provider",
         "sso_entity_id",
@@ -179,6 +191,7 @@ class SsoService:
             raise SsoValidationError("SAML refused: no IdP sign-in URL is configured.")
         request_id = "_" + uuid.uuid4().hex
         SsoMessageId.remember("saml_request", request_id, int(time.time()) + SAML_REQUEST_TTL)
+        self._note_saml_request(request, request_id)
         issued = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
         xml = (
             f'<samlp:AuthnRequest xmlns:samlp="{SAML_PROTOCOL_NS}" xmlns:saml="{SAML_ASSERTION_NS}"'
@@ -193,6 +206,64 @@ class SsoService:
         deflated = compressor.compress(xml.encode()) + compressor.flush()
         query = urlencode({"SAMLRequest": base64.b64encode(deflated).decode()})
         return f"{idp_url}{'&' if '?' in idp_url else '?'}{query}"
+
+    # An IdP answers with a cross-site POST, which carries no SameSite=Lax
+    # cookie. So the callback checks the answer and seals the identity into a
+    # link, and the page behind that link, a GET with the session, signs in only
+    # if this browser started the request the answer is for.
+
+    @staticmethod
+    def _note_saml_request(request, request_id):
+        """Note that this browser started the request with this ID."""
+        now = int(time.time())
+        pending = {k: v for k, v in (request.session.get(SAML_PENDING) or {}).items() if v > now}
+        newest = sorted(pending, key=pending.get)[-(MAX_PENDING - 1) :]
+        request.session[SAML_PENDING] = {
+            **{key: pending[key] for key in newest},
+            request_id: now + SAML_REQUEST_TTL + HANDOFF_TTL,
+        }
+
+    def seal_handoff(self, request_id, identity):
+        """The token for the sso_complete URL: the checked identity, encrypted."""
+        # The link has to fit in a URL. A role this long names none of ours.
+        role = identity["role"] if len(identity["role"]) <= 255 else ""
+        data = {
+            "for": "sso.saml",
+            "id": request_id,
+            "identity": {**identity, "name": identity["name"][:255], "role": role},
+        }
+        return self._handoff_fernet().encrypt(json.dumps(data).encode()).decode()
+
+    def open_handoff(self, request, token):
+        """The identity in a sealed link, once, in the browser that started the sign-in."""
+        from cryptography.fernet import InvalidToken
+
+        from escalated.models import SsoMessageId
+
+        try:
+            data = json.loads(self._handoff_fernet().decrypt(token.encode(), ttl=HANDOFF_TTL))
+        except (InvalidToken, ValueError) as exc:
+            raise SsoValidationError("SSO refused: the sign-in link is not valid or has expired.") from exc
+        if not isinstance(data, dict) or data.get("for") != "sso.saml":
+            raise SsoValidationError("SSO refused: the sign-in link is for something else.")
+
+        pending = dict(request.session.get(SAML_PENDING) or {})
+        until = pending.pop(data["id"], 0)
+        if until <= int(time.time()):
+            raise SsoValidationError("SSO refused: this browser did not start the sign-in.")
+        request.session[SAML_PENDING] = pending
+        # Two requests can read the same session, so it does not make this single-use.
+        if not SsoMessageId.claim("handoff", hashlib.sha256(data["id"].encode()).hexdigest(), until + 1):
+            raise SsoValidationError("SSO refused: the sign-in link was already used.")
+        return data["identity"]
+
+    @staticmethod
+    def _handoff_fernet():
+        from cryptography.fernet import Fernet
+        from django.utils.crypto import salted_hmac
+
+        key = salted_hmac("escalated.sso.handoff", "key", algorithm="sha256").digest()
+        return Fernet(base64.urlsafe_b64encode(key))
 
     def saml_metadata(self, request):
         from xml.sax.saxutils import quoteattr
@@ -229,6 +300,7 @@ class SsoService:
 
         from escalated.models import SsoMessageId
 
+        self.saml_request_id = None
         config = self.get_config()
         certificate = self._certificate(config)
         entity_id = config["sso_entity_id"].strip()
@@ -269,10 +341,11 @@ class SsoService:
             raise SsoValidationError(f"SAML refused: Destination [{root.get('Destination')}] is not [{acs}].")
 
         in_response_to, confirmation_until = self._bearer(assertion, acs, now, skew)
+        # The Response around the assertion may be unsigned, so it can only
+        # contradict the signed one, never stand in for it.
         outer = root.get("InResponseTo") if is_response else None
         if outer and outer != in_response_to:
             raise SsoValidationError("SAML refused: the Response and assertion answer different requests.")
-        in_response_to = in_response_to or outer
         if in_response_to:
             if not SsoMessageId.consume("saml_request", in_response_to):
                 raise SsoValidationError(f"SAML refused: InResponseTo [{in_response_to}] is not a pending request.")
@@ -286,6 +359,7 @@ class SsoService:
         if not assertion_id or not SsoMessageId.claim("saml_assertion", assertion_id, until):
             raise SsoValidationError(f"SAML refused: assertion [{assertion_id}] was already used.")
 
+        self.saml_request_id = in_response_to
         attributes = {}
         for attribute in assertion.iter(_q(SAML_ASSERTION_NS, "Attribute")):
             value = attribute.find(_q(SAML_ASSERTION_NS, "AttributeValue"))

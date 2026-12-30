@@ -2,12 +2,11 @@ import json
 import logging
 import re
 
-import requests
 from django.utils import timezone
 from django.utils.text import slugify
 
 from escalated.event_names import aliases_of, canonical_event
-from escalated.outbound_security import validate_outbound_webhook_url
+from escalated.outbound_security import post_webhook
 from escalated.user_keys import user_pk
 
 logger = logging.getLogger("escalated")
@@ -262,7 +261,6 @@ class WorkflowEngine:
 
     def _send_webhook(self, action, ticket):
         url = action.get("url") or action.get("value")
-        validate_outbound_webhook_url(url)
         body = json.dumps(
             {
                 "event": "workflow_action",
@@ -275,7 +273,7 @@ class WorkflowEngine:
                 "payload": self._interpolate(str(action.get("payload", "")), ticket),
             }
         ).encode()
-        requests.post(url, data=body, headers={"Content-Type": "application/json"}, timeout=10, allow_redirects=False)
+        post_webhook(url, data=body, headers={"Content-Type": "application/json"}, timeout=10)
 
     def _interpolate(self, text, ticket):
         def replacer(match):

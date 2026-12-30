@@ -1,9 +1,11 @@
 import logging
 
 from django.contrib.auth import get_user_model
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 
+from escalated import access
 from escalated.models import Department, Macro, Ticket
+from escalated.ticket_access import ensure_assignable
 from escalated.user_keys import user_pk
 
 logger = logging.getLogger("escalated")
@@ -32,7 +34,13 @@ class MacroService:
 
         Returns:
             The updated Ticket instance.
+
+        Every action is checked first, so a macro with one the user may not
+        take (PermissionDenied), or an assignee who is not
+        found or cannot take the ticket (ValidationError), changes nothing.
         """
+        self._authorize(macro, ticket, user)
+
         for action in macro.actions:
             action_type = action.get("type")
             value = action.get("value")
@@ -45,9 +53,10 @@ class MacroService:
                 elif action_type == "assign":
                     try:
                         agent = User.objects.get(pk=user_pk(value))
+                        ensure_assignable(agent, ticket)
                         self.ticket_service.assign(ticket, user, agent)
                     except (User.DoesNotExist, ValidationError):
-                        logger.warning(f"Macro action 'assign' skipped: user {value} not found")
+                        logger.warning(f"Macro action 'assign' skipped: user {value} not found or not assignable")
                 elif action_type == "add_note" or action_type == "note":
                     if value:
                         self.ticket_service.add_note(ticket, user, str(value))
@@ -58,10 +67,10 @@ class MacroService:
                     if value:
                         self.ticket_service.reply(ticket, user, {"body": str(value)})
                 elif action_type == "department":
-                    try:
-                        dept = Department.objects.get(pk=int(value))
+                    dept = self._department(value)
+                    if dept:
                         self.ticket_service.change_department(ticket, user, dept)
-                    except Department.DoesNotExist:
+                    else:
                         logger.warning(f"Macro action 'department' skipped: department {value} not found")
                 else:
                     logger.warning(f"Unknown macro action type: {action_type}")
@@ -72,3 +81,43 @@ class MacroService:
             ticket.refresh_from_db()
 
         return ticket
+
+    # The names the frontend stores and the older ones mean the same action.
+    ALIASES = {
+        "set_status": "status",
+        "set_priority": "priority",
+        "add_tags": "tags",
+        "send_reply": "reply",
+        "add_note": "note",
+    }
+
+    @staticmethod
+    def _department(value):
+        try:
+            return Department.objects.filter(pk=int(value)).first()
+        except (TypeError, ValueError):
+            return None
+
+    @classmethod
+    def _authorize(cls, macro, ticket, user):
+        granted = set(access.user_permissions(user)) if access.feature_enabled("roles_permissions") else None
+        department_id = None
+        for action in macro.actions:
+            action_type = cls.ALIASES.get(action.get("type"), action.get("type"))
+            value = action.get("value")
+            if granted is not None:
+                for slug in access.macro_action_permissions(action_type, value):
+                    if slug not in granted:
+                        raise PermissionDenied(f"You do not have the required permission: {slug}")
+            if action_type == "department":
+                # The actions after a move find the ticket in the new department.
+                department = cls._department(value)
+                department_id = department.pk if department else department_id
+            if action_type == "assign":
+                try:
+                    agent = User.objects.filter(pk=user_pk(value)).first()
+                except ValidationError:
+                    agent = None
+                if agent is None:
+                    raise ValidationError("The user this macro assigns the ticket to was not found.")
+                ensure_assignable(agent, ticket, department_id)

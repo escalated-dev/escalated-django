@@ -28,8 +28,10 @@ class Command(BaseCommand):
         else:
             now = datetime.now(timezone.utc)
 
-        if not get_setting("SDK_ENABLED"):
-            self.stdout.write("SDK plugins are off (ESCALATED['SDK_ENABLED']); no plugin cron ran.")
+        if not get_setting("SDK_ENABLED") or not get_setting("PLUGINS_ENABLED"):
+            self.stdout.write(
+                "SDK plugins are off (ESCALATED['SDK_ENABLED'] or ['PLUGINS_ENABLED']); no plugin cron ran."
+            )
             return
 
         from escalated.bridge.plugin_bridge import get_bridge

@@ -10,6 +10,7 @@ import json
 import pytest
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.connection import ConnectionDoesNotExist
 
 from escalated.models import Article, ArticleCategory, EscalatedSetting
 from tests.factories import UserFactory
@@ -122,11 +123,23 @@ def test_feedback(client, user, kb):
 
     response = client.post(url, data=json.dumps({"helpful": True}), content_type="application/json")
     assert response.status_code in (302, 303)
-    client.post(url, {"helpful": "0"})
+    client.post(url, {"helpful": "0"})  # A reader counts once.
     assert client.post(url, {}).status_code == 422
+    client.force_login(UserFactory(username="second_reader"))
+    client.post(url, {"helpful": "0"})
 
     kb["refunds"].refresh_from_db()
     assert (kb["refunds"].helpful_count, kb["refunds"].not_helpful_count) == (1, 1)
+
+
+@pytest.mark.django_db
+def test_visitors_vote_once_per_address(client, kb):
+    url = reverse("escalated:customer_kb_feedback", args=["refunds"])
+    for address in ("192.0.2.1", "192.0.2.1", "::ffff:192.0.2.1", "2001:db8::1", "2001:db8::2", "2001:db8:0:1::1"):
+        client.post(url, {"helpful": "1"}, REMOTE_ADDR=address)
+
+    kb["refunds"].refresh_from_db()
+    assert kb["refunds"].helpful_count == 3
 
 
 @pytest.mark.django_db
@@ -154,3 +167,37 @@ def test_access(client, user, kb):
     EscalatedSetting.set("knowledge_base_enabled", "0")
     client.force_login(user)
     assert client.get(index, HTTP_X_INERTIA="true").status_code == 404
+
+
+@pytest.mark.django_db
+def test_simultaneous_votes_all_count(kb):
+    first, second = Article.objects.get(slug="refunds"), Article.objects.get(slug="refunds")
+    first.mark_helpful()
+    second.mark_helpful()
+
+    assert second.helpful_count == 2
+
+
+def test_a_vote_stays_on_the_articles_own_database(kb):
+    article = Article.objects.first()
+    article._state.db = "elsewhere"
+
+    with pytest.raises(ConnectionDoesNotExist):
+        article.mark_helpful()
+
+    assert type(article).objects.get(pk=article.pk).helpful_count == 0
+
+
+@pytest.mark.django_db
+def test_a_reader_votes_once_whichever_replica_served_the_article(kb, settings):
+    class Router:
+        def db_for_write(self, model, **hints):
+            return "default"
+
+    settings.DATABASE_ROUTERS = [Router()]
+    for replica in ("replica-1", "replica-2"):
+        article = Article.objects.using("default").get(slug="refunds")
+        article._state.db = replica
+        article.record_vote(True, "reader")
+
+    assert Article.objects.using("default").get(slug="refunds").helpful_count == 1

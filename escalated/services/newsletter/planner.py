@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import secrets
 
-from django.db import transaction
+from django.db import router, transaction
 
 from escalated.models import Contact, Newsletter, NewsletterDelivery, NewsletterList
 
 from .bounce_suppression_store import BounceSuppressionStore
 from .contact_segment_resolver import ContactSegmentResolver
+from .renderer import SIGNED_TOKEN_LENGTH
 
 
 class NewsletterPlanner:
@@ -26,7 +27,7 @@ class NewsletterPlanner:
         # Atomic: status flip + delivery snapshot + summary must all commit
         # together. Without this, a failure mid-bulk_create left committed
         # partial deliveries with the newsletter stuck in "sending".
-        with transaction.atomic():
+        with transaction.atomic(using=router.db_for_write(Newsletter)):
             newsletter.status = "sending"
             newsletter.save(update_fields=["status"])
 
@@ -55,7 +56,7 @@ class NewsletterPlanner:
                         contact_id=c["id"],
                         email_at_send=c["email"],
                         status="pending",
-                        tracking_token=secrets.token_hex(20),
+                        tracking_token=secrets.token_hex(20)[:SIGNED_TOKEN_LENGTH],
                         attempt_count=0,
                         is_test=False,
                     )

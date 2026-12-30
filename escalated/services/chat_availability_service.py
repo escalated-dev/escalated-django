@@ -19,7 +19,7 @@ class ChatAvailabilityService:
 
     def get_online_agents(self, department=None):
         """
-        Get a list of agents currently online for chat.
+        Get the active staff currently online for chat, whom chats are routed to.
 
         Args:
             department: Optional Department to filter by.
@@ -27,13 +27,15 @@ class ChatAvailabilityService:
         Returns:
             list: List of User objects for online agents.
         """
+        from escalated.ticket_access import is_active_staff
+
         profiles = AgentProfile.objects.filter(chat_status=AgentProfile.ChatStatus.ONLINE)
 
         if department:
             agent_ids = department.agents.values_list("pk", flat=True)
             profiles = profiles.filter(user_id__in=agent_ids)
 
-        return [p.user for p in profiles.select_related("user")]
+        return [p.user for p in profiles.select_related("user") if is_active_staff(p.user)]
 
     def get_queue_position(self, session):
         """

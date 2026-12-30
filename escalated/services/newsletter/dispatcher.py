@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 from django.conf import settings
 from django.core.cache import cache
 from django.core.mail import EmailMultiAlternatives
-from django.db import transaction
+from django.db import router
 from django.db.models import F, Q
 from django.utils import timezone
 
@@ -50,21 +50,27 @@ class NewsletterDispatcher:
         now = timezone.now()
         claim_count = min(batch_size, allowance)
 
-        with transaction.atomic():
-            ids = list(
-                NewsletterDelivery.objects.select_for_update(skip_locked=True)
-                .filter(status="pending")
-                .filter(Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now))
-                .order_by("id")
-                .values_list("id", flat=True)[:claim_count]
-            )
-            if ids:
-                NewsletterDelivery.objects.filter(id__in=ids).update(status="queued", claimed_at=now)
+        # Nothing is sent for a newsletter that is paused or cancelled.
+        sending = Newsletter.objects.filter(status="sending").values("id")
+        due = NewsletterDelivery.objects.filter(
+            Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now),
+            status="pending",
+            newsletter_id__in=sending,
+        )
+        candidates = list(due.order_by("id").values_list("id", flat=True)[:claim_count])
+        # One conditional update per row, so of two runs only one claims it,
+        # also on databases without row locks.
+        ids = [pk for pk in candidates if due.filter(id=pk).update(status="queued", claimed_at=now)]
 
         if ids:
             self._increment_sent_this_minute(len(ids))
 
         for delivery_id in ids:
+            # A long batch may have been paused, or its claim given to another run.
+            claim = NewsletterDelivery.objects.filter(id=delivery_id, status="queued", claimed_at=now)
+            if not claim.filter(newsletter_id__in=sending).update(claimed_at=timezone.now()):
+                claim.update(status="pending", claimed_at=None)
+                continue
             delivery = NewsletterDelivery.objects.filter(id=delivery_id).first()
             if delivery:
                 self._dispatch_one(delivery)
@@ -149,10 +155,10 @@ class NewsletterDispatcher:
         )
 
     def _finalize_completed_newsletters(self) -> None:
-        for n in Newsletter.objects.filter(status="sending"):
-            has_remaining = NewsletterDelivery.objects.filter(
-                newsletter_id=n.id, status__in=["pending", "queued"]
-            ).exists()
+        # A read replica may not have the newest deliveries yet.
+        deliveries = NewsletterDelivery.objects.using(router.db_for_write(NewsletterDelivery))
+        for n in Newsletter.objects.using(router.db_for_write(Newsletter)).filter(status="sending"):
+            has_remaining = deliveries.filter(newsletter_id=n.id, status__in=["pending", "queued"]).exists()
             if not has_remaining:
                 n.status = "sent"
                 if not n.sent_at:
@@ -162,10 +168,11 @@ class NewsletterDispatcher:
     def _check_auto_pause(self) -> None:
         threshold = int(_conf("newsletter_auto_pause_threshold", 100))
         rate = float(_conf("newsletter_auto_pause_bounce_rate", 0.05))
+        deliveries = NewsletterDelivery.objects.using(router.db_for_write(NewsletterDelivery))
         terminal_statuses = ["sent", "bounced", "complained", "failed"]
-        for n in Newsletter.objects.filter(status="sending"):
+        for n in Newsletter.objects.using(router.db_for_write(Newsletter)).filter(status="sending"):
             sample = list(
-                NewsletterDelivery.objects.filter(newsletter_id=n.id, status__in=terminal_statuses)
+                deliveries.filter(newsletter_id=n.id, status__in=terminal_statuses)
                 .order_by("id")
                 .values_list("status", flat=True)[:threshold]
             )

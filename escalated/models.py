@@ -6,9 +6,10 @@ from django import VERSION as DJANGO_VERSION
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
 from django.contrib.contenttypes.models import ContentType
+from django.core.cache import cache
 from django.core.serializers.json import DjangoJSONEncoder
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import models, router
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -1825,15 +1826,38 @@ class Article(models.Model):
         self.view_count += 1
         self.save(update_fields=["view_count", "updated_at"])
 
+    def record_vote(self, helpful, voter):
+        """
+        Count a reader's helpful / not helpful vote. A voter counts once per
+        article for as long as the cache remembers them, up to a year; later
+        votes are ignored. A cache that keeps nothing counts every vote.
+        """
+        db = router.db_for_write(type(self), instance=self)
+        digest = hashlib.sha256(f"{db}|{self._meta.db_table}|{self.pk}|{voter}".encode()).hexdigest()
+        key = f"escalated.article-vote.{digest}"
+        if not cache.add(key, True, 365 * 24 * 60 * 60):
+            return
+        try:
+            self.mark_helpful() if helpful else self.mark_not_helpful()
+        except Exception:
+            cache.delete(key)  # Not counted, so the reader may try again.
+            raise
+
     def mark_helpful(self):
         """Increment the helpful count by one."""
-        self.helpful_count += 1
-        self.save(update_fields=["helpful_count", "updated_at"])
+        self._count_vote("helpful_count")
 
     def mark_not_helpful(self):
         """Increment the not-helpful count by one."""
-        self.not_helpful_count += 1
-        self.save(update_fields=["not_helpful_count", "updated_at"])
+        self._count_vote("not_helpful_count")
+
+    def _count_vote(self, field):
+        # Added up in the database, so simultaneous votes all count.
+        db = router.db_for_write(type(self), instance=self)
+        type(self).objects.using(db).filter(pk=self.pk).update(
+            **{field: models.F(field) + 1, "updated_at": timezone.now()}
+        )
+        self.refresh_from_db(using=db, fields=[field, "updated_at"])
 
 
 # ---------------------------------------------------------------------------

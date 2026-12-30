@@ -10,6 +10,7 @@ import json
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db.models import Q
 from django.http import JsonResponse
@@ -40,6 +41,7 @@ from escalated.models import (
 )
 from escalated.permissions import is_admin, is_agent
 from escalated.services.ticket_service import TicketService
+from escalated.ticket_access import allows_ticket
 from escalated.validators import (
     AssignTicketValidator,
     ChangePriorityValidator,
@@ -561,7 +563,7 @@ def ticket_assign(request, reference):
         if not request.path.endswith("/"):
             return _invalid("agent_id", "Select an active agent.")
         return JsonResponse({"message": "Agent not found."}, status=404)
-    if not (is_agent(agent) or is_admin(agent)):
+    if not (is_agent(agent) or is_admin(agent)) or not allows_ticket(agent, ticket):
         return _invalid("agent_id", "Select an active agent.")
 
     service = TicketService()
@@ -625,7 +627,12 @@ def ticket_apply_macro(request, reference):
     from escalated.services.macro_service import MacroService
 
     macro_service = MacroService()
-    macro_service.apply(macro, ticket, request.user)
+    try:
+        macro_service.apply(macro, ticket, request.user)
+    except PermissionDenied as exc:
+        return JsonResponse({"message": str(exc)}, status=403)
+    except ValidationError as exc:
+        return _invalid("macro_id", exc.messages[0])
 
     return JsonResponse({"message": f'Macro "{macro.name}" applied.'})
 

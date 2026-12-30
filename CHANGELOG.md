@@ -4,6 +4,69 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- Plugin pages and endpoints ask for the two-factor challenge like the built-in screens. Public plugin webhooks do not.
+- The plugin bridge no longer passes the `Cookie`, `Authorization`, `Proxy-*` and CSRF headers of a request on to plugins.
+- API tokens can be made only for staff and, with roles and permissions on, not for somebody with permissions you lack. The same applies to adding abilities to a token.
+- A SAML sign-in finishes only in the browser that started it.
+- Single sign-on refuses an email address that matches several users.
+- HTML in incoming mail is cleaned with a list of allowed elements, attributes and link types.
+- Customer and guest ticket pages receive only the fields customers may see. Staff appear by name.
+- Purging a ticket also empties the logged emails it came from.
+- Newsletter click links are signed, and only signed links or links found in that newsletter redirect.
+- Webhooks connect to the address that was checked, without looking the name up a second time.
+- Tickets and chats can be assigned only to active staff who may see the ticket.
+- With roles and permissions on, a macro needs the permission of each of its actions. If one is missing, nothing changes.
+- Incoming mail with several addresses in From, or none, is no longer matched to a user or contact. It opens a ticket without a requester.
+- With roles and permissions on, status changes, bulk actions and internal notes need the same permissions whatever content type the request has.
+- Text cells in CSV exports that start with `=`, `+`, `-`, `@`, a tab or a carriage return get a leading `'`, so spreadsheets do not run them.
+
+### Fixed
+
+- `poll_imap` marks a message read only after its outcome is saved, so mail is no longer lost when the database or connection fails. It handles up to 50 messages per run; `--limit` changes that. A message that cannot be read is logged as failed and does not hold up the rest. A refusal by the server to mark mail read is reported.
+- An incoming message whose processing was interrupted is not posted twice. The inbound log says when its attachments may be missing.
+- A newsletter cannot be changed once sending has started, and a scheduled one is read again just before it is sent.
+- When two agents accept the same chat, only the first one gets it.
+- A reader's vote on a knowledge base article counts once, and simultaneous votes all count.
+- Incoming HTML mail with malformed `<![...]>` sections is accepted. It was recorded as failed.
+- With roles and permissions on, applying a macro needs `macro.view`, `ticket.edit` and the permission of each action, as documented. It asked for `macro.manage`, which the Agent role does not have.
+
+- Inbound mail webhooks answer 500 on a temporary database error and 503 while the same message is still being processed, so the mail provider tries again. The mail was recorded as failed before.
+- Mail that the IMAP server does not hand over stays unread for a later poll.
+- Plugins built with the plugin SDK load. Before, the bridge did not read the runtime's plugin list, started it from a path that does not exist, and could not register their endpoints and webhooks. Those can set the status and headers of their response and get path parameters, the query string, headers, the raw body and the client address.
+- An SDK plugin can use the bridge only as itself, not in another plugin's name. What it does on a timer is done as no user.
+- A deactivated SDK plugin no longer runs: no hooks, filters, cron, badges, pages, endpoints or webhooks.
+- Threads of one process take turns calling SDK plugins, so a plugin call never runs as another request's user. A plugin that does not answer in time no longer blocks the process on Windows, and its late answer is ignored.
+- What SDK plugins write to stderr goes to the `escalated.bridge` log. A plugin that wrote a lot there stopped answering.
+- A newsletter that was paused, also after too many bounces, is no longer mailed, and overlapping `dispatch_newsletters` runs do not send the same message twice.
+- A draft newsletter that starts sending while it is being deleted is kept.
+- A newsletter sent right after it is written is saved together with its deliveries, so `dispatch_newsletters` cannot mark it sent before they exist.
+- Each `poll_imap` run goes on after the last message of the run before and then starts again at the oldest, so mail that stays unread no longer holds up the rest. The place is kept in the cache, which has to be shared between processes (Redis, Memcached or the database cache).
+- `escalated_plugin_cron` runs nothing while `PLUGINS_ENABLED` is off.
+- A macro that assigns a ticket to a user who no longer exists is refused and changes nothing. It ran its other actions before.
+- Chats are routed only to active staff, and the widget shows chat as available only when one of them is online.
+- `dispatch_newsletters` with a read replica sends a newsletter as it was last saved, and marks it sent only when no delivery is left. Inbound mail that is taken over from an interrupted worker is handled the same way.
+- An emailed reply and the reopening of its ticket are saved together. A workflow that runs on the reply no longer closes the ticket again. The reopening is announced before the reply.
+- A plugin runtime that stops reading what it is sent is stopped and started again. It blocked every later plugin call of the process.
+- `poll_imap` reports how many messages are really left unread.
+- A vote on an article is counted in the database the article was loaded from.
+- A newsletter that cannot be started no longer holds up the others. `dispatch_newsletters` logs it, sends the rest and ends with an error.
+
+### Upgrading
+
+- This release adds no database migrations and no required settings.
+- With `SDK_ENABLED` on, installed SDK plugins start running with this release. One that was never activated or deactivated counts as active.
+- Plugin endpoints and webhooks need `@escalated-dev/plugin-runtime` with version 1 of the plugin HTTP contract; older runtimes answer 503. The URL holds the slug of the plugin's name, such as `acme--plugin-crm`.
+- Plugins that read the withheld headers need another way to identify the caller.
+- `ChatSessionService.assign_agent()` raises `ChatNotWaiting` when the chat is no longer waiting.
+- With roles and permissions on, custom statuses in the solved category need `ticket.close`.
+- SAML sign-ins that are in progress during the upgrade have to be started again.
+- Inbound mail webhooks answer 500 on a temporary database error, so the mail provider sends the message again. It was recorded as failed.
+- Keep the old key in `SECRET_KEY_FALLBACKS` when you change `SECRET_KEY`, so links in sent newsletters keep working. Links sent before this release work while the newsletter still contains their target.
+- Custom versions of the customer and guest ticket pages no longer receive staff-only fields such as metadata and SLA data.
+- With a large unread mailbox, `poll_imap` needs several runs.
+
 ## [0.8.7] - 2026-12-30
 
 ### Security

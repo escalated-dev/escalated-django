@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import padding
 from django.core.cache import cache
 
 from escalated.conf import get_setting
-from escalated.mail import sender_authentication
+from escalated.mail import address_parser, sender_authentication
 from escalated.mail.adapters.base import BaseAdapter
 from escalated.mail.adapters.ses_s3 import read_message
 from escalated.mail.inbound_message import InboundMessage
@@ -198,16 +198,11 @@ class SESAdapter(BaseAdapter):
         common_headers = mail_data.get("commonHeaders", {})
 
         # Extract from address
-        from_list = common_headers.get("from", [])
-        from_header = from_list[0] if from_list else mail_data.get("source", "")
-        from_name, from_email = self._parse_from(from_header)
+        from_name, from_email = self._sender(mail_data)
 
         # Extract to address
         to_list = common_headers.get("to", [])
-        to_email = to_list[0] if to_list else ""
-        # Strip display name if present
-        if "<" in to_email:
-            to_email = to_email.split("<")[1].rstrip(">")
+        to_email = address_parser.first_email(to_list[0] if to_list else "")
 
         # Extract body from content (if raw email is included)
         body_text = None
@@ -300,14 +295,28 @@ class SESAdapter(BaseAdapter):
             return False
 
     @staticmethod
-    def _parse_from(from_header: str) -> tuple:
-        """Parse a From header into (name, email)."""
-        if "<" in from_header and ">" in from_header:
-            parts = from_header.rsplit("<", 1)
-            name = parts[0].strip().strip('"')
-            email = parts[1].rstrip(">").strip()
+    def _sender(mail_data: dict) -> tuple:
+        """
+        The (name, email) of the one sender. SES's parsed from list and the
+        From header it received must agree, or the message has no identified
+        sender.
+        """
+        # An empty list means no known sender; the envelope address is not one.
+        listed = (mail_data.get("commonHeaders") or {}).get("from")
+        if listed is None:
+            listed = mail_data.get("source") or ""
+        if isinstance(listed, list):
+            listed = ", ".join(value for value in listed if isinstance(value, str))
+        name, email = address_parser.sender(listed)
+
+        received = [
+            address_parser.sender(header.get("value"))[1]
+            for header in mail_data.get("headers") or []
+            if isinstance(header, dict) and str(header.get("name") or "").strip().lower() == "from"
+        ]
+        if not received or (len(received) == 1 and received[0].lower() == email.lower()):
             return name, email
-        return "", from_header.strip()
+        return address_parser.unidentified(str(listed))
 
     @staticmethod
     def _parse_raw_email(raw_content: str | bytes) -> tuple:

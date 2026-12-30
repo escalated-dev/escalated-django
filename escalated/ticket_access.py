@@ -101,6 +101,10 @@ def scope_tickets(queryset, user=None):
             **{relation.m2m_reverse_field_name() + "_id": user.pk}
         ).values(relation.m2m_field_name() + "_id")
         queryset = queryset.filter(department_id__in=departments)
+    return _scope_accounts(queryset, user)
+
+
+def _scope_accounts(queryset, user):
     if account_options()["SCOPE_AGENTS"]:
         account = account_identity(resolve_account(user))
         if account is None:
@@ -109,11 +113,19 @@ def scope_tickets(queryset, user=None):
     return queryset
 
 
-def allows_ticket(user, ticket):
+def allows_ticket(user, ticket, department_id=None):
+    """Whether the user may see the ticket, or would once it is in the given department."""
     if not is_restricted(user):
         return True
-    from escalated.models import Ticket
+    from escalated.models import Department, Ticket
 
+    if department_id is not None:
+        if (
+            get_setting("VISIBILITY") == "department"
+            and not Department.objects.filter(pk=department_id, agents=user.pk).exists()
+        ):
+            return False
+        return _scope_accounts(Ticket.unrestricted.filter(pk=ticket.pk), user).exists()
     return scope_tickets(Ticket.unrestricted.all(), user).filter(pk=ticket.pk).exists()
 
 
@@ -249,6 +261,22 @@ class TicketAccessMiddleware:
 
     def __call__(self, request):
         return self.get_response(request)
+
+
+def is_active_staff(user):
+    from escalated.permissions import is_admin, is_agent
+
+    return getattr(user, "is_active", True) and (is_agent(user) or is_admin(user))
+
+
+def ensure_assignable(agent, ticket, department_id=None):
+    """
+    Refuse an assignee somebody picked who is not active staff or may not see
+    the ticket. Assigning a ticket grants access to it. ``department_id`` is
+    the department the ticket is about to move to, if any.
+    """
+    if not is_active_staff(agent) or not allows_ticket(agent, ticket, department_id):
+        raise ValidationError("That user cannot be assigned this ticket.")
 
 
 ASSIGNABLE_AGENT_LIMIT = 500

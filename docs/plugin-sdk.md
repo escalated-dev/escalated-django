@@ -100,7 +100,7 @@ ESCALATED = {
     # SDK plugin bridge
     "SDK_ENABLED": True,
     # Optional overrides (defaults shown):
-    # "RUNTIME_COMMAND": "node node_modules/@escalated-dev/plugin-runtime/dist/index.js",
+    # "RUNTIME_COMMAND": "node node_modules/@escalated-dev/plugin-runtime/build/bin/escalated-plugins.js",
     # "RUNTIME_CWD": BASE_DIR,  # working directory for the Node subprocess
 }
 ```
@@ -124,6 +124,14 @@ registered under the configured `ROUTE_PREFIX` (default `support`):
 | Pages | `/{prefix}/admin/plugins/{plugin}/{route}` | Admin required |
 | Endpoints | `/{prefix}/api/plugins/{plugin}/{path}` | Admin required |
 | Webhooks | `/{prefix}/webhooks/plugins/{plugin}/{path}` | None (public) |
+
+`{plugin}` is the slug of the plugin's name: `@acme/plugin-crm` is
+`acme--plugin-crm`. A path parameter such as `/items/:id` reaches the plugin as
+`req.params.id`, the query string as `req.query`.
+
+Pages and endpoints ask for the two-factor challenge like the built-in screens;
+webhooks do not. The bridge does not pass a request's `Cookie`, `Authorization`,
+`Proxy-*` and CSRF headers on to the plugin.
 
 ### Supported `ctx.*` callbacks
 
@@ -166,5 +174,8 @@ Every ticket signal fires a corresponding SDK hook:
   **exponential backoff** (up to 5 minutes between attempts).
 - Action hooks degrade gracefully (drop with a warning) when the runtime is
   unavailable.  Filter hooks return the unmodified value.
+- Threads of one process take turns calling the runtime.
+- A deactivated plugin gets no calls. An SDK plugin that was never activated or
+  deactivated counts as active.
 - The action queue is capped at 1 000 in-flight entries to prevent memory
   growth.

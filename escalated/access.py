@@ -9,10 +9,13 @@ table: each one changes who may sign in or what they may do.
 
 from __future__ import annotations
 
+import contextlib
 import functools
+import json
 import os
 from fnmatch import fnmatchcase
 
+from django import forms
 from django.conf import settings
 from django.http import HttpResponseForbidden, HttpResponseNotFound, JsonResponse
 
@@ -51,6 +54,17 @@ def shared_features() -> dict:
 # --------------------------------------------------------------------------
 
 CLOSING_STATUSES = {"resolved", "closed", "reopened"}
+
+# What each macro action needs, as on its own route.
+MACRO_ACTIONS = {
+    "status": ["ticket.edit"],
+    "priority": ["ticket.edit"],
+    "assign": ["ticket.assign"],
+    "tags": ["ticket.edit"],
+    "department": ["ticket.edit"],
+    "reply": ["reply.create"],
+    "note": ["reply.create_internal"],
+}
 
 BULK_ACTIONS = {
     "status": ["ticket.edit"],
@@ -250,7 +264,18 @@ def mapped_permissions(url_name: str) -> list[str] | None:
 
 
 def _closing(status) -> list[str]:
-    return ["ticket.close"] if str(status or "") in CLOSING_STATUSES else []
+    from escalated.models import TicketStatus
+
+    slug = str(status or "")
+    closing = slug in CLOSING_STATUSES or (
+        # A custom status in the solved category closes a ticket too.
+        slug and TicketStatus.objects.filter(slug=slug, category="solved").exists()
+    )
+    return ["ticket.close"] if closing else []
+
+
+def macro_action_permissions(action_type: str, value) -> list[str]:
+    return MACRO_ACTIONS.get(action_type, []) + (_closing(value) if action_type == "status" else [])
 
 
 # Groups with a separate ``.manage`` permission: a write to a URL whose map
@@ -273,6 +298,12 @@ MANAGED_GROUPS = {
 }
 
 
+def _form_boolean(data: dict, name: str) -> bool:
+    """A field as the API's validators, which are Django forms, read it."""
+    field = forms.BooleanField(required=False)
+    return field.to_python(field.widget.value_from_datadict(data, {}, name))
+
+
 def required_for(url_name: str, data: dict, method: str = "GET") -> list[str] | None:
     """
     The slugs a request needs, or None when its URL is not mapped (refused).
@@ -288,7 +319,8 @@ def required_for(url_name: str, data: dict, method: str = "GET") -> list[str] | 
     required = mapped_permissions(url_name)
     if required is None:
         return None
-    if method.upper() not in ("GET", "HEAD", "OPTIONS"):
+    # Applying a macro is a write, but not to the macro.
+    if method.upper() not in ("GET", "HEAD", "OPTIONS") and not fnmatchcase(url_name, "*ticket*_macro"):
         required = [
             f"{slug[: -len('.view')]}.manage"
             if slug.endswith(".view") and slug[: -len(".view")] in MANAGED_GROUPS
@@ -300,7 +332,7 @@ def required_for(url_name: str, data: dict, method: str = "GET") -> list[str] | 
         required += BULK_ACTIONS.get(action, [])
         if action == "status":
             required += _closing(data.get("value"))
-    elif url_name == "api:ticket_reply" and str(data.get("is_internal_note", "")).lower() in TRUE_VALUES:
+    elif url_name == "api:ticket_reply" and _form_boolean(data, "is_internal_note"):
         required = ["reply.create_internal"]
     elif "ticket.edit" in required and "status" in data:
         required += _closing(data.get("status"))
@@ -334,24 +366,24 @@ def shared_permissions(user, staff: bool) -> list[str]:
 # --------------------------------------------------------------------------
 
 
-def _request_data(request) -> dict:
-    data = {}
-    try:
-        data.update(request.GET.dict())
-        data.update(request.POST.dict())
-    except Exception:
-        pass
-    content_type = request.META.get("CONTENT_TYPE", "")
-    if "json" in content_type:
-        try:
-            import json
-
-            body = json.loads(request.body or b"{}")
-            if isinstance(body, dict):
-                data.update(body)
-        except Exception:
-            pass
-    return data
+def _submitted_data(request) -> list[dict]:
+    """
+    The fields a request carries, once for each way a view may read them: some
+    views read a JSON body whatever its content type, others the form fields.
+    Only a body that is valid as both gives two.
+    """
+    form = {}
+    query = {}
+    body = None
+    with contextlib.suppress(Exception):
+        query = request.GET.dict()
+    with contextlib.suppress(Exception):
+        form = request.POST.dict()
+    with contextlib.suppress(Exception):
+        body = json.loads(request.body)
+    if not isinstance(body, dict):
+        return [{**query, **form}]
+    return [{**query, **form, **body}, *([{**query, **form}] if form else [])]
 
 
 def _gate_passes(group: str, request) -> bool:
@@ -375,7 +407,7 @@ def _wants_json(request) -> bool:
     )
 
 
-def _forbidden(request, message: str):
+def forbidden(request, message: str):
     if _wants_json(request) or getattr(request, "api_token", None) is not None:
         return JsonResponse({"message": message}, status=403)
     return HttpResponseForbidden(message)
@@ -385,13 +417,16 @@ def enforce_route_permissions(request, url_name: str):
     """A 403 response when the user's roles lack the URL's permission, else None."""
     if not feature_enabled("roles_permissions"):
         return None
-    required = required_for(url_name, _request_data(request), request.method)
-    if required is None:
-        return _forbidden(request, "This route has no permission mapping.")
+    required = []
+    for data in _submitted_data(request):
+        slugs = required_for(url_name, data, request.method)
+        if slugs is None:
+            return forbidden(request, "This route has no permission mapping.")
+        required += slugs
     granted = set(user_permissions(request.user))
     for slug in required:
         if slug not in granted:
-            return _forbidden(request, f"You do not have the required permission: {slug}")
+            return forbidden(request, f"You do not have the required permission: {slug}")
     return None
 
 

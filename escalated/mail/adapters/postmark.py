@@ -3,7 +3,7 @@ import json
 import logging
 
 from escalated.conf import get_setting
-from escalated.mail import sender_authentication
+from escalated.mail import address_parser, sender_authentication
 from escalated.mail.adapters.base import BaseAdapter
 from escalated.mail.inbound_message import InboundMessage
 
@@ -64,13 +64,24 @@ class PostmarkAdapter(BaseAdapter):
         except (json.JSONDecodeError, TypeError) as exc:
             raise ValueError(f"Invalid Postmark JSON payload: {exc}") from exc
 
-        from_full = data.get("FromFull", {})
-        from_email = from_full.get("Email", data.get("From", ""))
-        from_name = from_full.get("Name") or None
+        # From is the whole header and FromFull one mailbox of it, so when both
+        # are given they must name the same one.
+        from_full = data.get("FromFull") or {}
+        full_email = from_full.get("Email")
+        listed = str(data.get("From") or full_email or "")
+        from_name, from_email = address_parser.sender(listed)
+        if full_email:
+            _, email = address_parser.sender(full_email)
+            if email.lower() == from_email.lower():
+                from_email = email
+            else:
+                from_name, from_email = address_parser.unidentified(listed)
+        if from_email:
+            from_name = from_full.get("Name") or from_name
 
         # Extract first To address
         to_full = data.get("ToFull", [])
-        to_email = to_full[0]["Email"] if to_full else data.get("To", "")
+        to_email = address_parser.first_email(to_full[0]["Email"] if to_full else data.get("To", ""))
 
         # Parse headers into dict
         headers = {}
@@ -98,7 +109,7 @@ class PostmarkAdapter(BaseAdapter):
 
         return InboundMessage(
             from_email=from_email,
-            from_name=from_name,
+            from_name=from_name or None,
             to_email=to_email,
             subject=data.get("Subject", ""),
             body_text=data.get("TextBody"),

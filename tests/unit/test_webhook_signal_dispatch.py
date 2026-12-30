@@ -66,7 +66,7 @@ def test_creating_a_ticket_delivers_to_a_subscribed_webhook():
 
     with (
         patch("escalated.outbound_security.socket.getaddrinfo", return_value=PUBLIC_ADDRINFO),
-        patch("escalated.services.webhook_dispatcher.requests.post") as post,
+        patch("escalated.outbound_security.requests.Session.post") as post,
     ):
         post.return_value = MagicMock(status_code=200, text="OK", ok=True)
         ticket = TicketService().create(requester, {"subject": "Printer on fire", "description": "Help"})
@@ -85,7 +85,7 @@ def test_unsubscribed_and_inactive_webhooks_get_nothing():
     WebhookFactory(events=["ticket.closed"], active=True)
     WebhookFactory(events=["ticket.created"], active=False)
 
-    with patch("escalated.services.webhook_dispatcher.requests.post") as post:
+    with patch("escalated.outbound_security.requests.Session.post") as post:
         TicketService().create(UserFactory(), {"subject": "Printer on fire", "description": "Help"})
 
     post.assert_not_called()
@@ -114,10 +114,8 @@ def _warn_sla(service, ticket, actor):
     assert SlaService.check_warning(ticket)
 
 
-def _chat(ticket):
-    return ChatSession.objects.create(
-        ticket=ticket, customer_session_id=f"token-{ticket.pk}", status=ChatSession.Status.ACTIVE
-    )
+def _chat(ticket, status=ChatSession.Status.ACTIVE):
+    return ChatSession.objects.create(ticket=ticket, customer_session_id=f"token-{ticket.pk}", status=status)
 
 
 def _staff():
@@ -144,7 +142,7 @@ EMITTERS = {
     "ticket.tag_added": lambda s, t, a: s.add_tags(t, a, [TagFactory().pk]),
     "ticket.tag_removed": _remove_tag,
     "chat.started": lambda s, t, a: ChatSessionService().start_chat(name="Visitor", email="visitor@example.com"),
-    "chat.assigned": lambda s, t, a: ChatSessionService().assign_agent(_chat(t), _staff()),
+    "chat.assigned": lambda s, t, a: ChatSessionService().assign_agent(_chat(t, "waiting"), _staff()),
     "chat.transferred": lambda s, t, a: ChatSessionService().transfer_chat(_chat(t), a, _staff()),
     "chat.message": lambda s, t, a: ChatSessionService().send_message(_chat(t), body="Hello"),
     "chat.ended": lambda s, t, a: ChatSessionService().end_chat(_chat(t)),

@@ -16,9 +16,8 @@ from escalated.rendering import render_page
 from escalated.request_data import request_data
 from escalated.serializers import (
     AttachmentSerializer,
+    CustomerTicketSerializer,
     DepartmentSerializer,
-    ReplySerializer,
-    TicketSerializer,
 )
 from escalated.views import guest_verification
 
@@ -195,15 +194,8 @@ def ticket_show(request, token):
     # The guest's grant was just checked, so attachment links on this page may
     # carry a guest download capability bound to it.
     with attachment_access.for_guest(ticket):
-        ticket_data = TicketSerializer.serialize(ticket)
-        # Host-supplied data and agent emails are not for guests.
-        ticket_data.pop("metadata", None)
-        ticket_data.pop("requester", None)
-        if ticket_data.get("assigned_to"):
-            ticket_data["assigned_to"] = {"name": ticket_data["assigned_to"].get("name")}
-        reply_data = ReplySerializer.serialize_list(replies)
-        for reply in reply_data:
-            reply.pop("metadata", None)
+        ticket_data = CustomerTicketSerializer.serialize(ticket)
+        reply_data = CustomerTicketSerializer.replies(ticket, replies)
         props = {
             "ticket": ticket_data,
             "replies": reply_data,

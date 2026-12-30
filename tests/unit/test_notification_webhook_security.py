@@ -11,7 +11,7 @@ class TestNotificationWebhookSecurity:
             "WEBHOOK_URL": "http://127.0.0.1:8000/hook",
         }
 
-        with patch("escalated.services.notification_service.requests.post") as mock_post:
+        with patch("escalated.outbound_security.requests.Session.post") as mock_post:
             NotificationService._fire_webhook("ticket.created", {"ticket_id": 1})
 
         mock_post.assert_not_called()
@@ -23,7 +23,7 @@ class TestNotificationWebhookSecurity:
 
         with (
             patch("escalated.outbound_security.socket.getaddrinfo", return_value=PUBLIC_ADDRINFO),
-            patch("escalated.services.notification_service.requests.post") as mock_post,
+            patch("escalated.outbound_security.requests.Session.post") as mock_post,
         ):
             mock_post.return_value = MagicMock(status_code=200, text="OK")
 

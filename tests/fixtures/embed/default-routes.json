@@ -4166,6 +4166,18 @@
   "kwargs": {}
  },
  {
+  "path": "support/sso/complete/",
+  "name": "escalated:sso_complete",
+  "layers": [
+   "escalated/access.py:wrapped",
+   "escalated.views.sso.complete"
+  ],
+  "group": null,
+  "accepts": [],
+  "csrf_exempt": false,
+  "kwargs": {}
+ },
+ {
   "path": "support/sso/oauth/callback/",
   "name": "escalated:sso_oauth_callback",
   "layers": [

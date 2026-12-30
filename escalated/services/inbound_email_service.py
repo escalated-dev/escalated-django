@@ -1,18 +1,22 @@
+import contextlib
 import html as html_module
 import logging
 import os
 import re
 import secrets
+from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.db import InterfaceError, OperationalError, router, transaction
 from django.template.loader import render_to_string
+from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from escalated.conf import get_setting
-from escalated.mail import quoted_reply, sender_authentication
+from escalated.mail import html_sanitizer, quoted_reply, sender_authentication
 from escalated.mail.inbound_message import InboundMessage
 from escalated.mail.message_id_util import (
     is_agent_reply_to,
@@ -28,6 +32,10 @@ logger = logging.getLogger("escalated")
 
 # Pattern to match ticket references in subject lines, e.g. [ESC-A1B2C3]
 REFERENCE_PATTERN = re.compile(r"\[([A-Za-z]+-[A-Za-z0-9]+)\]")
+
+
+class InboundEmailTakenOver(Exception):
+    """Another worker has claimed the record of the message being processed."""
 
 
 class InboundEmailService:
@@ -74,40 +82,7 @@ class InboundEmailService:
     # First line that turns an agent's emailed reply into an internal note.
     NOTE_COMMAND = "#note"
 
-    ALLOWED_TAGS = {
-        "p",
-        "br",
-        "b",
-        "strong",
-        "i",
-        "em",
-        "u",
-        "a",
-        "ul",
-        "ol",
-        "li",
-        "h1",
-        "h2",
-        "h3",
-        "h4",
-        "h5",
-        "h6",
-        "blockquote",
-        "pre",
-        "code",
-        "table",
-        "thead",
-        "tbody",
-        "tr",
-        "th",
-        "td",
-        "img",
-        "hr",
-        "div",
-        "span",
-        "sub",
-        "sup",
-    }
+    ALLOWED_TAGS = html_sanitizer.TAGS
 
     BLOCKED_EXTENSIONS = {
         "exe",
@@ -155,55 +130,10 @@ class InboundEmailService:
 
     @staticmethod
     def _sanitize_html(html: str | None) -> str | None:
-        """Sanitize HTML to remove dangerous tags, event handlers, and protocols."""
+        """Reduce HTML to ordinary formatting (:mod:`escalated.mail.html_sanitizer`)."""
         if not html or not html.strip():
             return html
-
-        allowed = InboundEmailService.ALLOWED_TAGS
-
-        def replace_tag(match):
-            tag_name = match.group(1).strip().split()[0].lower().lstrip("/")
-            if tag_name in allowed:
-                return match.group(0)
-            return ""
-
-        clean = re.sub(r"<(/?\s*[a-zA-Z][a-zA-Z0-9]*(?:\s[^>]*)?)>", replace_tag, html)
-
-        # Remove event handler attributes
-        clean = re.sub(r'\s+on\w+\s*=\s*["\'][^"\']*["\']', "", clean, flags=re.IGNORECASE)
-        clean = re.sub(r"\s+on\w+\s*=\s*\S+", "", clean, flags=re.IGNORECASE)
-
-        # Remove javascript: protocol
-        clean = re.sub(
-            r'\b(href|src|action)\s*=\s*["\']?\s*javascript\s*:',
-            r'\1="',
-            clean,
-            flags=re.IGNORECASE,
-        )
-
-        # Remove data: URLs except data:image
-        clean = re.sub(
-            r'\b(href|src|action)\s*=\s*["\']?\s*data\s*:(?!image/)',
-            r'\1="',
-            clean,
-            flags=re.IGNORECASE,
-        )
-
-        # Remove style with expression()
-        clean = re.sub(
-            r'style\s*=\s*["\'][^"\']*expression\s*\([^"\']*["\']',
-            "",
-            clean,
-            flags=re.IGNORECASE,
-        )
-        clean = re.sub(
-            r'style\s*=\s*["\'][^"\']*url\s*\(\s*["\']?\s*javascript:[^"\']*["\']',
-            "",
-            clean,
-            flags=re.IGNORECASE,
-        )
-
-        return clean
+        return html_sanitizer.sanitize(html, InboundEmailService.ALLOWED_TAGS)
 
     @staticmethod
     def _get_sanitized_body(message, strip_quotes: bool = False) -> str:
@@ -230,6 +160,12 @@ class InboundEmailService:
 
         Returns:
             InboundEmail record with processing result.
+
+        Raises OperationalError or InterfaceError when the database fails for
+        a moment. Nothing is recorded then, or, once the ticket or reply is
+        saved, a pending record that names it. The mail should be offered again.
+        One without a Message-ID could not be recognised then, so once its
+        ticket or reply is saved the error is only logged.
         """
         fields = {
             "from_email": message.from_email,
@@ -246,12 +182,14 @@ class InboundEmailService:
             # The unique constraint resolves simultaneous arrivals. Only the
             # worker that created the receipt processes the message.
             inbound, created = InboundEmail.objects.get_or_create(message_id=message.message_id, defaults=fields)
-            if not created:
+            if not created and not InboundEmailService._reclaim(inbound, fields):
+                InboundEmailService._finish_interrupted(inbound)
                 logger.info("Skipping duplicate inbound email (message_id=%s)", message.message_id)
                 return inbound
         else:
             inbound = InboundEmail.objects.create(message_id=None, **fields)
 
+        claimed_at = inbound.updated_at
         try:
             # A reply sent to a staff member's own Reply-To. Handled completely
             # here: it either posts on the ticket as that staff member or is
@@ -267,11 +205,137 @@ class InboundEmailService:
                 f"Inbound email processed: {message.from_email} -> "
                 f"ticket {ticket.reference}" + (f" (reply #{reply.pk})" if reply else " (new ticket)")
             )
+        except InboundEmailTakenOver:
+            logger.warning(f"Inbound email {inbound.pk} was taken over by another worker")
+            inbound.refresh_from_db(using=router.db_for_write(InboundEmail))
+        except InboundEmailService.RETRYABLE as exc:
+            # Without the record, the next delivery of this mail starts afresh.
+            unsaved = InboundEmail.objects.filter(
+                pk=inbound.pk, updated_at=claimed_at, status=InboundEmail.Status.PENDING, ticket__isnull=True
+            )
+            try:
+                saved = not unsaved.delete()[0]
+            except InboundEmailService.RETRYABLE:
+                saved = inbound.ticket_id is not None
+            if (message.message_id or "").strip() or not saved:
+                raise
+            logger.error(f"Inbound email {inbound.pk} without a Message-ID was saved, but not finished: {exc}")
+            with contextlib.suppress(*InboundEmailService.RETRYABLE):
+                inbound.mark_processed(inbound.ticket, inbound.reply)
         except Exception as exc:
-            inbound.mark_failed(str(exc))
+            # Not when another worker has taken the record over since.
+            InboundEmail.objects.filter(
+                pk=inbound.pk, updated_at=inbound.updated_at, status=InboundEmail.Status.PENDING
+            ).update(status=InboundEmail.Status.FAILED, error_message=str(exc), updated_at=timezone.now())
+            inbound.refresh_from_db(using=router.db_for_write(InboundEmail))
             logger.error(f"Failed to process inbound email from {message.from_email}: {exc}")
 
         return inbound
+
+    # The database failed, not the message.
+    RETRYABLE = (OperationalError, InterfaceError)
+
+    # How long a record may stay pending before a redelivery may take it over.
+    STALE_PENDING_MINUTES = 10
+
+    @staticmethod
+    def _reclaim(inbound: InboundEmail, fields: dict) -> bool:
+        """
+        Claim a record left pending for longer than STALE_PENDING_MINUTES, whose
+        worker most likely died, for another attempt. One that already has a
+        ticket is never claimed. The conditions are part of the update, so
+        concurrent retries cannot both claim it.
+        """
+        stale_before = timezone.now() - timedelta(minutes=InboundEmailService.STALE_PENDING_MINUTES)
+        claimed = InboundEmail.objects.filter(
+            pk=inbound.pk,
+            ticket__isnull=True,
+            status=InboundEmail.Status.PENDING,
+            updated_at__lt=stale_before,
+        ).update(**fields, updated_at=timezone.now())
+        if claimed:
+            inbound.refresh_from_db(using=router.db_for_write(InboundEmail))
+        return bool(claimed)
+
+    @staticmethod
+    def _finish_interrupted(inbound: InboundEmail) -> None:
+        """
+        Close a stale pending record whose ticket or reply was saved: doing the
+        work again would post it twice. Its attachments may be missing, so the
+        record says that.
+        """
+        stale_before = timezone.now() - timedelta(minutes=InboundEmailService.STALE_PENDING_MINUTES)
+        finished = InboundEmail.objects.filter(
+            pk=inbound.pk,
+            ticket__isnull=False,
+            status=InboundEmail.Status.PENDING,
+            updated_at__lt=stale_before,
+        ).update(
+            status=InboundEmail.Status.PROCESSED,
+            error_message="Processing was interrupted after the message was saved. Attachments may be missing.",
+            processed_at=timezone.now(),
+            updated_at=timezone.now(),
+        )
+        if finished:
+            logger.warning(f"Inbound email {inbound.pk} was interrupted; its attachments may be missing")
+            inbound.refresh_from_db(using=router.db_for_write(InboundEmail))
+
+    @staticmethod
+    def _link(inbound: InboundEmail, ticket=None, reopen: bool = False):
+        """
+        An ``on_saved`` callback that names the new ticket, or reply on
+        ``ticket``, on the record. When another worker has taken the record
+        over since, it raises, which undoes the new ticket or reply. With
+        ``reopen`` the ticket is reopened along with the reply, so a worker that
+        dies right after does not leave the reply on a closed ticket.
+        """
+
+        def save(row):
+            links = {"ticket": ticket or row, "reply": row if ticket else None, "updated_at": timezone.now()}
+            held = InboundEmail.objects.filter(
+                pk=inbound.pk,
+                updated_at=inbound.updated_at,
+                status=InboundEmail.Status.PENDING,
+                ticket__isnull=True,
+            )
+            if not held.update(**links):
+                raise InboundEmailTakenOver
+            if reopen:
+                old_status = ticket.status
+                if Ticket.objects.filter(pk=ticket.pk, status=old_status).update(
+                    status=Ticket.Status.REOPENED, resolved_at=None, closed_at=None, updated_at=timezone.now()
+                ):
+                    inbound.reopened_from = old_status
+                # What saves the ticket on the reply's signals must not close it again.
+                ticket.refresh_from_db(using=router.db_for_write(Ticket))
+            for name, value in links.items():
+                setattr(inbound, name, value)
+
+        return save
+
+    @staticmethod
+    def record_unreadable(
+        adapter_name: str, error: Exception, message: InboundMessage | None = None, mailbox_id: str | None = None
+    ) -> InboundEmail:
+        """
+        Record a message that could not be read or logged, so a poller can
+        count it as handled. Holds only what fits in any database; the message
+        itself stays in the mailbox, where ``mailbox_id`` names it.
+        """
+
+        def text(value, length):
+            clean = str(value or "").replace("\0", "").encode("utf-8", "replace").decode("utf-8")
+            return clean[:length]
+
+        return InboundEmail.objects.create(
+            from_email=text(getattr(message, "from_email", ""), 250),
+            to_email=text(getattr(message, "to_email", ""), 250),
+            subject=text(getattr(message, "subject", ""), 200),
+            status=InboundEmail.Status.FAILED,
+            error_message=text(f"{mailbox_id}: {error}" if mailbox_id else error, 1000),
+            adapter=adapter_name,
+            processed_at=timezone.now(),
+        )
 
     @staticmethod
     def _process_message(message: InboundMessage, inbound: InboundEmail):
@@ -292,11 +356,11 @@ class InboundEmailService:
         # header. Anything else becomes a new ticket, so no mail is lost.
         if ticket is not None and InboundEmailService._is_requester_sender(ticket, message.from_email):
             author = ticket.requester
-            reply = InboundEmailService._add_reply(driver, ticket, author, message)
+            reply = InboundEmailService._add_reply(driver, ticket, author, message, inbound)
 
             # Only an accepted reply reopens a resolved or closed ticket, as
             # reopen_on_reply.requester says (default: always, as before).
-            InboundEmailService._reopen_after_reply(driver, ticket, "requester", author)
+            InboundEmailService._reopen_after_reply(driver, ticket, "requester", author, inbound)
 
             # Handle attachments on the reply
             InboundEmailService._handle_attachments(reply, message.attachments)
@@ -308,8 +372,11 @@ class InboundEmailService:
 
         # New ticket. Resolve the sender as a registered user first.
         User = get_user_model()
-        user = User.objects.filter(email__iexact=message.from_email).first()
-        ticket, reply = InboundEmailService._create_ticket(driver, user, message)
+        # Without an identified sender nobody may be matched, least of all a
+        # user who has no email address.
+        sender = (message.from_email or "").strip()
+        user = User.objects.filter(email__iexact=sender).first() if sender else None
+        ticket, reply = InboundEmailService._create_ticket(driver, user, message, inbound)
 
         # Handle attachments on the ticket
         InboundEmailService._handle_attachments(ticket, message.attachments)
@@ -368,21 +435,32 @@ class InboundEmailService:
         return requester_email.strip().lower() == sender
 
     @staticmethod
-    def _reopen_after_reply(driver, ticket, kind: str, causer):
+    def _reopen_after_reply(driver, ticket, kind: str, causer, inbound: InboundEmail):
         """
-        Reopen a resolved or closed ticket after an emailed reply, as
+        Log and announce, once, that :meth:`_link` reopened the ticket along
+        with the reply. The driver does so before the reply's own signals.
+        """
+        if inbound.reply_id is None:
+            # A driver that keeps replies elsewhere: nothing was reopened yet.
+            if InboundEmailService._reopens(ticket, kind):
+                driver.transition_status(ticket, causer, Ticket.Status.REOPENED)
+        elif getattr(inbound, "reopened_from", None):
+            old_status, inbound.reopened_from = inbound.reopened_from, None
+            driver.status_changed(ticket, causer, old_status, Ticket.Status.REOPENED)
+
+    @staticmethod
+    def _reopens(ticket, kind: str) -> bool:
+        """
+        Whether an emailed reply reopens a resolved or closed ticket, as
         reopen_on_reply says for this kind of reply ("requester" or "agent"):
         always (resolved or closed), resolved_only, or never.
         """
         mode = inbound_email_settings.reopen_on_reply(kind)
         if mode == inbound_email_settings.REOPEN_ALWAYS:
-            reopen = ticket.status in (Ticket.Status.RESOLVED, Ticket.Status.CLOSED)
-        elif mode == inbound_email_settings.REOPEN_RESOLVED_ONLY:
-            reopen = ticket.status == Ticket.Status.RESOLVED
-        else:
-            reopen = False
-        if reopen:
-            driver.transition_status(ticket, causer, Ticket.Status.REOPENED)
+            return ticket.status in (Ticket.Status.RESOLVED, Ticket.Status.CLOSED)
+        if mode == inbound_email_settings.REOPEN_RESOLVED_ONLY:
+            return ticket.status == Ticket.Status.RESOLVED
+        return False
 
     # ----- Agent reply by email -----
 
@@ -478,11 +556,15 @@ class InboundEmailService:
                 "body": body,
                 "is_internal_note": is_note,
                 "metadata": {"source": "inbound_email", "message_id": message.message_id},
+                "on_saved": InboundEmailService._link(
+                    inbound, ticket, reopen=not is_note and InboundEmailService._reopens(ticket, "agent")
+                ),
+                "after_saved": lambda: InboundEmailService._reopen_after_reply(driver, ticket, "agent", agent, inbound),
             },
         )
         InboundEmailService._handle_attachments(reply, message.attachments)
         if not is_note:
-            InboundEmailService._reopen_after_reply(driver, ticket, "agent", agent)
+            InboundEmailService._reopen_after_reply(driver, ticket, "agent", agent, inbound)
 
         inbound.mark_processed(ticket, reply)
         logger.info(
@@ -757,7 +839,7 @@ class InboundEmailService:
         return None
 
     @staticmethod
-    def _add_reply(driver, ticket, user, message: InboundMessage):
+    def _add_reply(driver, ticket, user, message: InboundMessage, inbound: InboundEmail):
         """Add a reply to an existing ticket."""
         strip = inbound_email_settings.strip_quoted_requester_replies()
         body = InboundEmailService._get_sanitized_body(message, strip_quotes=strip) or "(empty email body)"
@@ -769,13 +851,17 @@ class InboundEmailService:
                 "source": "inbound_email",
                 "message_id": message.message_id,
             },
+            "on_saved": InboundEmailService._link(
+                inbound, ticket, reopen=InboundEmailService._reopens(ticket, "requester")
+            ),
+            "after_saved": lambda: InboundEmailService._reopen_after_reply(driver, ticket, "requester", user, inbound),
         }
 
         reply = driver.add_reply(ticket, user, reply_data)
         return reply
 
     @staticmethod
-    def _create_ticket(driver, user, message: InboundMessage):
+    def _create_ticket(driver, user, message: InboundMessage, inbound: InboundEmail):
         """
         Create a new ticket from an inbound email.
 
@@ -798,6 +884,7 @@ class InboundEmailService:
                         "source": "inbound_email",
                         "message_id": message.message_id,
                     },
+                    "on_saved": InboundEmailService._link(inbound),
                 },
             )
         else:
@@ -808,13 +895,16 @@ class InboundEmailService:
 
             guest_token = secrets.token_hex(32)
             # Dedupe inbound senders into a Contact so repeat emails land
-            # on one identity (Pattern B).
-            contact = Contact.find_or_create_by_email(message.from_email, message.from_name)
+            # on one identity (Pattern B). A sender nobody identified has none,
+            # and the shared guest account must not stand in for them either.
+            sender = (message.from_email or "").strip()
+            contact = Contact.find_or_create_by_email(sender, message.from_name) if sender else None
+            guest_policy = _apply_guest_policy if sender else dict
 
-            attrs = _apply_guest_policy(
+            attrs = guest_policy(
                 {
-                    "guest_name": message.from_name or message.from_email,
-                    "guest_email": message.from_email,
+                    "guest_name": message.from_name or sender or "Unknown sender",
+                    "guest_email": sender or None,
                     "guest_token": guest_token,
                     "subject": subject,
                     "description": body,
@@ -827,7 +917,9 @@ class InboundEmailService:
                     },
                 }
             )
-            ticket = Ticket.objects.create(**attrs)
+            with transaction.atomic(using=router.db_for_write(Ticket)):
+                ticket = Ticket.objects.create(**attrs)
+                InboundEmailService._link(inbound)(ticket)
 
             # Fire the ticket_created signal manually for guest tickets
             # (the driver.create_ticket handles this for auth users)

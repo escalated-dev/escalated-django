@@ -5,6 +5,7 @@ alone: hosts that already schedule this command for its token and delivery
 cleanup must not start losing tickets on upgrade.
 """
 
+import os
 from datetime import timedelta
 from io import StringIO
 
@@ -15,7 +16,7 @@ from django.core.management import call_command
 from django.test import override_settings
 from django.utils import timezone
 
-from escalated.models import Attachment, AuditLog, EscalatedSetting, Reply, Ticket
+from escalated.models import Attachment, AuditLog, EscalatedSetting, InboundEmail, Reply, Ticket
 from tests.factories import ReplyFactory, TicketFactory
 
 
@@ -99,6 +100,49 @@ class TestRetentionPurge:
         assert not any(path.exists() for path in stored)
         assert Ticket.unrestricted.filter(pk__in=[recent.pk, resolved.pk, still_open.pk]).count() == 3
         assert "closed tickets" in output.lower()
+
+    def test_logged_emails_of_a_purged_ticket_are_emptied(self):
+        EscalatedSetting.set("retention_closed_tickets", "1_year")
+        ticket = make_closed_ticket(days_ago=400)
+        kept = TicketFactory()
+
+        def logged(owner, message_id):
+            return InboundEmail.objects.create(
+                message_id=message_id,
+                from_email="jane@example.com",
+                to_email="help@example.com",
+                subject="Private",
+                body_text="Private words",
+                raw_headers="From: jane@example.com",
+                adapter="imap",
+                status="processed",
+                ticket=owner,
+                reply=ReplyFactory(ticket=owner),
+            )
+
+        receipt, without_id, other = logged(ticket, "<1@x>"), logged(ticket, None), logged(kept, "<2@x>")
+        purge()
+
+        receipt.refresh_from_db()
+        assert (receipt.message_id, receipt.status, receipt.ticket_id) == ("<1@x>", "processed", None)
+        assert (receipt.from_email, receipt.to_email, receipt.subject) == ("", "", "")
+        assert (receipt.body_text, receipt.raw_headers) == (None, None)
+        assert not InboundEmail.objects.filter(pk=without_id.pk).exists()
+        other.refresh_from_db()
+        assert other.body_text == "Private words"
+
+    def test_a_file_another_attachment_uses_is_kept(self, media_root):
+        EscalatedSetting.set("retention_attachments", "1_year")
+        old, kept = make_attachment(days_ago=400, content=b"data"), make_attachment(days_ago=1)
+        type(kept).objects.filter(pk=kept.pk).update(file=old.file.name)
+        path = old.file.path
+
+        purge()
+        assert os.path.exists(path)
+
+        type(kept).objects.filter(pk=kept.pk).update(created_at=old.created_at - timedelta(days=400))
+        purge()
+        assert not os.path.exists(path)
 
     def test_old_attachments_are_deleted_with_their_files(self, media_root):
         EscalatedSetting.set("retention_attachments", "1_year")

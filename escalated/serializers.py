@@ -3,6 +3,7 @@ Dict-based serializers for converting Django model instances to plain dicts
 suitable for Inertia.js props. No DRF dependency required.
 """
 
+from django.contrib.contenttypes.models import ContentType
 from django.utils.timesince import timesince
 
 from escalated.attachment_access import download_url
@@ -164,6 +165,92 @@ class TicketSerializer:
     @staticmethod
     def serialize_list(tickets):
         return [TicketSerializer.serialize(t) for t in tickets]
+
+
+class CustomerTicketSerializer:
+    """
+    The ticket fields a requester may see, on the customer and guest pages.
+    TicketSerializer is for staff: it carries metadata, SLA policy, account and
+    staff emails. Here staff appear by display name only; requesters see their
+    own name and email.
+    """
+
+    @staticmethod
+    def _person(ticket, user):
+        """The requester as themselves; anyone else as a display name."""
+        person = _user_dict(user)
+        if person is None:
+            return None
+        own = (
+            ticket.requester_object_id is not None
+            and str(user.pk) == str(ticket.requester_object_id)
+            and ticket.requester_content_type_id == ContentType.objects.get_for_model(user).pk
+        )
+        return person if own else {"name": person["name"]}
+
+    @staticmethod
+    def list_item(ticket):
+        """One row of Escalated/Customer/Index."""
+        return {
+            "id": ticket.pk,
+            "reference": ticket.reference,
+            "ticket_type": ticket.ticket_type,
+            "subject": ticket.subject,
+            "status": ticket.status,
+            "status_display": ticket.get_status_display(),
+            "priority": ticket.priority,
+            "priority_display": ticket.get_priority_display(),
+            "channel": ticket.channel,
+            "assigned_to": CustomerTicketSerializer._person(ticket, ticket.assigned_to),
+            "department": {"name": ticket.department.name} if ticket.department else None,
+            "tags": [{"id": tag.pk, "name": tag.name, "color": tag.color} for tag in ticket.tags.all()],
+            "is_open": ticket.is_open,
+            "is_guest": ticket.is_guest,
+            "requester_name": ticket.requester_name,
+            "requester_email": ticket.requester_email,
+            "last_reply_at": _format_dt(ticket.last_reply_at),
+            "last_reply_author": ticket.last_reply_author,
+            "first_response_due_at": _format_dt(ticket.first_response_due_at),
+            "resolution_due_at": _format_dt(ticket.resolution_due_at),
+            "sla_first_response_breached": ticket.sla_first_response_breached,
+            "sla_resolution_breached": ticket.sla_resolution_breached,
+            "resolved_at": _format_dt(ticket.resolved_at),
+            "closed_at": _format_dt(ticket.closed_at),
+            "created_at": _format_dt(ticket.created_at),
+            "updated_at": _format_dt(ticket.updated_at),
+        }
+
+    @staticmethod
+    def serialize(ticket):
+        """The ticket on Escalated/Customer/Show and Escalated/Guest/Show, without its replies."""
+        return {
+            **CustomerTicketSerializer.list_item(ticket),
+            "description": ticket.description,
+            "guest_name": ticket.guest_name,
+            "guest_email": ticket.guest_email,
+            "attachments": AttachmentSerializer.serialize_list(ticket.attachments.all()),
+        }
+
+    @staticmethod
+    def replies(ticket, replies):
+        """Public replies; an internal note is never included."""
+        return [
+            {
+                "id": reply.pk,
+                "ticket_id": reply.ticket_id,
+                "author": CustomerTicketSerializer._person(ticket, reply.author),
+                "body": reply.body,
+                "is_internal_note": False,
+                "is_pinned": reply.is_pinned,
+                "type": reply.type,
+                "type_display": reply.get_type_display(),
+                "attachments": AttachmentSerializer.serialize_list(reply.attachments.all()),
+                "created_at": _format_dt(reply.created_at),
+                "updated_at": _format_dt(reply.updated_at),
+            }
+            for reply in replies
+            if not reply.is_internal_note
+        ]
 
 
 class ReplySerializer:

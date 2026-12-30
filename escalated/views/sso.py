@@ -9,11 +9,14 @@ generic 403 and logs the reason.
 import hmac
 import logging
 import secrets
+from urllib.parse import urlencode
 
+from django.conf import settings
 from django.contrib.auth import get_user_model, login
 from django.http import HttpResponse, HttpResponseForbidden, HttpResponseNotFound
 from django.shortcuts import redirect
 from django.urls import reverse
+from django.utils.html import format_html
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
@@ -70,7 +73,44 @@ def saml_acs(request):
     sso = SsoService()
     if sso.get_provider() != "saml":
         return HttpResponseNotFound()
-    return _sign_in(request, lambda: sso.validate_saml_response(request, request.POST.get("SAMLResponse", "")))
+    try:
+        identity = sso.validate_saml_response(request, request.POST.get("SAMLResponse", ""))
+    except SsoValidationError as error:
+        return _refuse(error)
+    # Without a request ID the IdP started the sign-in, which passes
+    # validation only when allow_idp_initiated is on.
+    if sso.saml_request_id is None:
+        return _sign_in(request, lambda: identity)
+
+    # This cross-site POST usually carries no session cookie, so leave the
+    # session alone here: a new one would replace the browser's own.
+    token = sso.seal_handoff(sso.saml_request_id, identity)
+    url = f"{reverse('escalated:sso_complete')}?{urlencode({'token': token})}"
+    if str(settings.SESSION_COOKIE_SAMESITE).lower() != "strict":
+        response = redirect(url)
+    else:
+        # A browser sends no Strict cookie on a redirect that began at the
+        # identity provider, only when a page of this site opens the next one.
+        response = HttpResponse(
+            format_html(
+                '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Signing in</title>'
+                '<meta http-equiv="refresh" content="0;url={}"></head><body><a href="{}">Continue</a></body></html>',
+                url,
+                url,
+            )
+        )
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@feature_required("sso")
+@require_GET
+def complete(request):
+    """The second half of a SAML sign-in, in the browser that started it."""
+    sso = SsoService()
+    if sso.get_provider() != "saml":
+        return HttpResponseNotFound()
+    return _sign_in(request, lambda: sso.open_handoff(request, request.GET.get("token", "")))
 
 
 @feature_required("sso")
@@ -121,8 +161,6 @@ def _sign_in(request, identify):
 
 
 def _backend():
-    from django.conf import settings
-
     backends = getattr(settings, "AUTHENTICATION_BACKENDS", None) or ["django.contrib.auth.backends.ModelBackend"]
     return backends[0]
 
@@ -135,7 +173,10 @@ def _resolve(identity):
     ESCALATED["SSO"]["sync_roles"]. SSO never makes anyone an admin or agent.
     """
     model = get_user_model()
-    user = model.objects.filter(email__iexact=identity["email"]).first()
+    matches = list(model.objects.filter(email__iexact=identity["email"])[:2])
+    if len(matches) > 1:
+        raise SsoValidationError(f"SSO refused: several users have the email [{identity['email']}].")
+    user = matches[0] if matches else None
     if user is None:
         if not truthy(option("create_users", "ESCALATED_SSO_CREATE_USERS")):
             raise SsoValidationError(

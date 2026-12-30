@@ -1,0 +1,339 @@
+"""Only staff can be given tickets, and a macro does only what its user may do."""
+
+import json
+from unittest.mock import patch
+
+import pytest
+from django.core.exceptions import ValidationError
+from django.core.management import call_command
+from django.urls import reverse
+
+from escalated.access import required_for
+from escalated.models import AgentProfile, ApiToken, ChatSession, Macro, Permission, Role, Ticket, TicketStatus
+from escalated.services.chat_availability_service import ChatAvailabilityService
+from escalated.services.chat_routing_service import ChatRoutingService
+from escalated.services.chat_session_service import ChatChanged, ChatNotWaiting, ChatSessionService
+from escalated.services.macro_service import MacroService
+from escalated.ticket_access import ticket_access
+from tests.factories import DepartmentFactory, TicketFactory, UserFactory
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def agent():
+    user = UserFactory(username="agent")
+    DepartmentFactory().agents.add(user)
+    return user
+
+
+@pytest.fixture
+def customer():
+    return UserFactory(username="customer")
+
+
+def macro_by(user, *actions):
+    return Macro.objects.create(name="M", created_by=user, actions=list(actions))
+
+
+def test_tickets_are_assigned_to_staff_only(client, agent, customer):
+    admin = UserFactory(username="admin", is_staff=True)
+    inactive = UserFactory(username="gone", is_staff=True, is_active=False)
+    ticket = TicketFactory(assigned_to=None)
+    client.force_login(admin)
+
+    for name in ("agent_ticket_assign", "admin_tickets_assign"):
+        url = reverse(f"escalated:{name}", args=[ticket.pk])
+        for user in (customer, inactive):
+            assert client.post(url, {"agent_id": user.pk}).status_code == 422
+    for name in ("agent_ticket_bulk", "admin_tickets_bulk"):
+        body = {"action": "assign", "ticket_ids": [ticket.pk], "value": customer.pk}
+        client.post(reverse(f"escalated:{name}"), json.dumps(body), content_type="application/json")
+    ticket.refresh_from_db()
+    assert ticket.assigned_to is None
+
+    client.post(reverse("escalated:agent_ticket_assign", args=[ticket.pk]), {"agent_id": agent.pk})
+    ticket.refresh_from_db()
+    assert ticket.assigned_to == agent
+
+
+def test_chats_are_transferred_to_staff_only(client, agent, customer):
+    _, session = ChatSessionService().start_chat(name="Guest", email="guest@example.com")
+    ChatSessionService().assign_agent(session, agent)
+    client.force_login(agent)
+
+    response = client.post(
+        reverse("escalated:agent_chat_transfer", args=[session.pk]),
+        json.dumps({"agent_id": customer.pk}),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 422
+    session.refresh_from_db()
+    assert session.agent == agent
+
+
+def test_a_macro_cannot_assign_to_a_customer(client, agent, customer):
+    ticket = TicketFactory(assigned_to=None, priority="low")
+    macro = macro_by(agent, {"type": "priority", "value": "high"}, {"type": "assign", "value": customer.pk})
+    client.force_login(agent)
+
+    response = client.post(reverse("escalated:agent_ticket_macro", args=[ticket.pk]), {"macro_id": macro.pk})
+
+    assert response.status_code == 422
+    ticket.refresh_from_db()
+    assert (ticket.assigned_to, ticket.priority) == (None, "low")
+
+
+@pytest.mark.parametrize(
+    ("action", "slug"),
+    [
+        ({"type": "assign"}, "ticket.assign"),
+        ({"type": "status", "value": "closed"}, "ticket.close"),
+        ({"type": "set_status", "value": "resolved"}, "ticket.close"),
+        ({"type": "status", "value": "done"}, "ticket.close"),
+        ({"type": "reply", "value": "Hello"}, "reply.create"),
+        ({"type": "add_note", "value": "Hello"}, "reply.create_internal"),
+    ],
+)
+def test_a_macro_needs_the_permission_of_each_action(client, settings, agent, action, slug):
+    call_command("seed_permissions")
+    settings.ESCALATED = {**getattr(settings, "ESCALATED", {}), "ACCESS": {"roles_permissions": True}}
+    TicketStatus.objects.create(label="Done", slug="done", category="solved")
+    role = Role.objects.create(name="Editor", slug="editor")
+    role.permissions.set(Permission.objects.filter(slug__in=["ticket.view", "ticket.edit", "macro.view"]))
+    role.users.add(agent)
+    ticket = TicketFactory(status=Ticket.Status.OPEN, priority="low")
+    macro = macro_by(agent, {"type": "priority", "value": "high"}, {"value": agent.pk, **action})
+    client.force_login(agent)
+    url = reverse("escalated:agent_ticket_macro", args=[ticket.pk])
+
+    response = client.post(url, {"macro_id": macro.pk}, HTTP_ACCEPT="application/json")
+
+    assert response.status_code == 403
+    assert slug in response.content.decode()
+    ticket.refresh_from_db()
+    assert (ticket.status, ticket.priority) == (Ticket.Status.OPEN, "low")
+
+    role.permissions.add(Permission.objects.get(slug=slug))
+    assert client.post(url, {"macro_id": macro.pk}).status_code == 302
+    ticket.refresh_from_db()
+    assert ticket.priority == "high"
+
+
+def test_only_one_agent_gets_a_waiting_chat(agent):
+    second = UserFactory(username="second", is_staff=True)
+    _, session = ChatSessionService().start_chat(name="Guest", email="guest@example.com")
+    stale = ChatSession.objects.get(pk=session.pk)
+    ChatSessionService().assign_agent(session, agent)
+
+    with pytest.raises(ChatNotWaiting):
+        ChatSessionService().assign_agent(stale, second)
+
+    session.refresh_from_db()
+    assert (session.agent, session.ticket.assigned_to) == (agent, agent)
+
+
+def test_a_custom_solved_status_needs_ticket_close_on_every_route():
+    TicketStatus.objects.create(label="Done", slug="done", category="solved")
+    TicketStatus.objects.create(label="Parked", slug="parked", category="on_hold")
+
+    routes = {"agent_ticket_status": "status", "api:ticket_status": "status", "agent_ticket_bulk": "value"}
+    for name, data in routes.items():
+        assert "ticket.close" in required_for(name, {"action": "status", data: "done"}, "POST")
+        assert "ticket.close" not in required_for(name, {"action": "status", data: "parked"}, "POST")
+
+
+@pytest.mark.parametrize("route", ["agent_ticket_macro", "admin_tickets_macro", "api"])
+def test_a_private_macro_is_not_found_for_others(client, agent, route):
+    macro = macro_by(UserFactory(username="owner"), {"type": "priority", "value": "high"})
+    Macro.objects.filter(pk=macro.pk).update(is_shared=False)
+    user = UserFactory(username="other", is_staff=True)
+    ticket = TicketFactory(priority="low")
+    if route == "api":
+        url = f"/support/api/v1/tickets/{ticket.reference}/macro/"
+        token = ApiToken.create_token(user, "t", ["agent"])["plain_text_token"]
+        extra = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+    else:
+        client.force_login(user)
+        url, extra = reverse(f"escalated:{route}", args=[ticket.pk]), {}
+
+    response = client.post(url, json.dumps({"macro_id": macro.pk}), content_type="application/json", **extra)
+
+    assert response.status_code == 404
+    ticket.refresh_from_db()
+    assert ticket.priority == "low"
+
+
+def test_an_assignee_is_checked_against_the_department_the_ticket_moves_to(client, settings, agent):
+    settings.ESCALATED = {**getattr(settings, "ESCALATED", {}), "VISIBILITY": "department"}
+    here, there = DepartmentFactory(), DepartmentFactory()
+    target = UserFactory(username="target")
+    there.agents.add(target)
+    ticket = TicketFactory(department=here, assigned_to=None, priority="low")
+    admin = UserFactory(username="admin", is_staff=True)
+    client.force_login(admin)
+    url = reverse("escalated:admin_tickets_macro", args=[ticket.pk])
+    move, assign = {"type": "department", "value": there.pk}, {"type": "assign", "value": target.pk}
+    raise_priority = {"type": "priority", "value": "high"}
+
+    refused = macro_by(admin, raise_priority, assign, move)
+    assert client.post(url, {"macro_id": refused.pk}).status_code == 422
+    ticket.refresh_from_db()
+    assert (ticket.priority, ticket.assigned_to) == ("low", None)
+
+    assert client.post(url, {"macro_id": macro_by(admin, move, assign).pk}).status_code == 302
+    ticket.refresh_from_db()
+    assert (ticket.department, ticket.assigned_to) == (there, target)
+
+    _, session = ChatSessionService().start_chat(name="Guest", email="guest@example.com", department=here)
+    ChatSessionService().assign_agent(session, admin)
+    response = client.post(
+        reverse("escalated:agent_chat_transfer", args=[session.pk]),
+        json.dumps({"agent_id": target.pk, "department_id": there.pk}),
+        content_type="application/json",
+    )
+    assert response.status_code == 200
+
+
+def test_a_chat_stays_waiting_when_its_ticket_cannot_be_assigned(agent):
+    _, session = ChatSessionService().start_chat(name="Guest", email="guest@example.com")
+
+    with patch.object(Ticket, "save", side_effect=RuntimeError), pytest.raises(RuntimeError):
+        ChatSessionService().assign_agent(session, agent)
+
+    session.refresh_from_db()
+    assert (session.status, session.agent) == (ChatSession.Status.WAITING, None)
+
+
+def test_a_chat_moved_out_of_sight_is_routed_to_an_agent_there(settings):
+    settings.ESCALATED = {**getattr(settings, "ESCALATED", {}), "VISIBILITY": "department"}
+    here, there = DepartmentFactory(), DepartmentFactory()
+    sender, target = UserFactory(username="sender"), UserFactory(username="target")
+    here.agents.add(sender)
+    there.agents.add(target)
+    _, session = ChatSessionService().start_chat(name="Guest", email="guest@example.com", department=here)
+    ChatSessionService().assign_agent(session, sender)
+
+    routed = "escalated.services.chat_routing_service.ChatRoutingService.find_available_agent"
+    with ticket_access(sender), patch(routed, return_value=target):
+        ChatSessionService().transfer_chat(session, from_agent=sender, to_department=there)
+
+    session.refresh_from_db()
+    assert (session.status, session.agent) == (ChatSession.Status.ACTIVE, target)
+
+
+def test_a_chat_that_ended_meanwhile_is_not_transferred(agent):
+    _, session = ChatSessionService().start_chat(name="Guest", email="guest@example.com")
+    ChatSessionService().assign_agent(session, agent)
+    stale = ChatSession.objects.get(pk=session.pk)
+    ChatSessionService().end_chat(session, ended_by=agent)
+
+    with pytest.raises(ChatChanged):
+        ChatSessionService().transfer_chat(stale, from_agent=agent, to_agent=UserFactory(username="second"))
+
+    session.refresh_from_db()
+    assert (session.status, session.agent) == (ChatSession.Status.ENDED, agent)
+
+
+@pytest.mark.parametrize("assignee", [987654, "nobody"])
+def test_a_macro_whose_assignee_is_not_found_changes_nothing(agent, assignee):
+    ticket = TicketFactory(priority="low")
+    macro = macro_by(agent, {"type": "priority", "value": "high"}, {"type": "assign", "value": assignee})
+
+    with pytest.raises(ValidationError):
+        MacroService().apply(macro, ticket, agent)
+
+    ticket.refresh_from_db()
+    assert ticket.priority == "low"
+
+
+def test_chats_are_routed_to_active_staff_only(agent, customer):
+    disabled = UserFactory(username="disabled", is_staff=True, is_active=False)
+    for user in (disabled, customer, agent):
+        AgentProfile.objects.create(user=user, chat_status=AgentProfile.ChatStatus.ONLINE)
+    ticket, session = ChatSessionService().start_chat(name="Guest", email="guest@example.com")
+
+    for user in (disabled, customer):
+        with pytest.raises(ValidationError):
+            ChatSessionService().assign_agent(session, user)
+    assert ChatRoutingService().find_available_agent(ticket=ticket) == agent
+    assert ChatRoutingService().evaluate_routing()["total_online_agents"] == 1
+
+
+def test_chat_is_available_only_with_an_agent_to_route_to(agent, customer):
+    AgentProfile.objects.create(user=customer, chat_status=AgentProfile.ChatStatus.ONLINE)
+    assert not ChatAvailabilityService().is_available()
+
+    AgentProfile.objects.create(user=agent, chat_status=AgentProfile.ChatStatus.ONLINE)
+    assert ChatAvailabilityService().get_online_agents() == [agent]
+
+
+def test_a_department_id_is_read_the_same_way_when_a_macro_is_checked(settings, agent):
+    settings.ESCALATED = {**getattr(settings, "ESCALATED", {}), "VISIBILITY": "department"}
+    here, there = DepartmentFactory(), DepartmentFactory()
+    target = UserFactory(username="target")
+    here.agents.add(target)
+    ticket = TicketFactory(department=here, assigned_to=None)
+    macro = macro_by(agent, {"type": "department", "value": f" {there.pk} "}, {"type": "assign", "value": target.pk})
+
+    with pytest.raises(ValidationError):
+        MacroService().apply(macro, ticket, UserFactory(username="admin", is_staff=True))
+    ticket.refresh_from_db()
+    assert ticket.department == here
+
+
+FORM = "application/x-www-form-urlencoded"
+CLOSED = json.dumps({"status": "closed"})
+BULK = {"action": "status", "value": "closed"}
+
+
+@pytest.mark.parametrize(
+    ("route", "body", "content_type", "slug"),
+    [
+        ("api_status", CLOSED, "text/plain", "ticket.close"),
+        ("api_status", CLOSED, FORM, "ticket.close"),
+        ("agent_status", "status=closed", FORM, "ticket.close"),
+        # Valid as JSON and as a form, which this view reads.
+        ("agent_status", '{"status": "open", "x": "&status=closed&"}', FORM, "ticket.close"),
+        ("bulk", BULK, "text/plain", "ticket.close"),
+        ("bulk", BULK, FORM, "ticket.close"),
+        ("api_reply", '{"body": "Hi", "is_internal_note": true}', "text/plain", "reply.create_internal"),
+        ("api_reply", '{"body": "Hi", "is_internal_note": true}', FORM, "reply.create_internal"),
+        ("api_reply", '{"body": "Hi", "is_internal_note": "y"}', "application/json", "reply.create_internal"),
+    ],
+)
+def test_the_content_type_does_not_change_the_permission_needed(
+    client, settings, agent, route, body, content_type, slug
+):
+    call_command("seed_permissions")
+    settings.ESCALATED = {**getattr(settings, "ESCALATED", {}), "ACCESS": {"roles_permissions": True}}
+    role = Role.objects.create(name="Editor", slug="editor")
+    role.permissions.set(Permission.objects.filter(slug__in=["ticket.view", "ticket.edit", "reply.create"]))
+    role.users.add(agent)
+    ticket = TicketFactory(status=Ticket.Status.OPEN)
+    if route == "bulk":
+        body = json.dumps({**body, "ticket_ids": [ticket.pk]})
+
+    def send():
+        if route.startswith("api_"):
+            token = ApiToken.create_token(agent, "t", ["agent"])["plain_text_token"]
+            url = f"/support/api/v1/tickets/{ticket.reference}/{route.removeprefix('api_')}/"
+            method = "PATCH" if route == "api_status" else "POST"
+            return client.generic(method, url, body, content_type, HTTP_AUTHORIZATION=f"Bearer {token}")
+        client.force_login(agent)
+        name, args = ("agent_ticket_bulk", []) if route == "bulk" else ("agent_ticket_status", [ticket.pk])
+        return client.generic("POST", reverse(f"escalated:{name}", args=args), body, content_type)
+
+    def changed():
+        ticket.refresh_from_db()
+        return ticket.status == "closed" or ticket.replies.filter(is_internal_note=True).exists()
+
+    response = send()
+    assert response.status_code == 403
+    assert slug in response.content.decode()
+    assert not changed()
+
+    role.permissions.add(Permission.objects.get(slug=slug))
+    assert send().status_code in (200, 201, 302)
+    assert changed()

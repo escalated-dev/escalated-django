@@ -11,7 +11,8 @@ from django.views.decorators.http import require_GET, require_POST
 
 from escalated.models import AgentProfile, ChatSession, Department
 from escalated.permissions import is_admin, is_agent
-from escalated.services.chat_session_service import ChatSessionService
+from escalated.services.chat_session_service import ChatChanged, ChatNotWaiting, ChatSessionService
+from escalated.ticket_access import ensure_assignable
 
 User = get_user_model()
 
@@ -90,7 +91,10 @@ def accept_chat(request, session_id):
         return JsonResponse({"error": "Chat is not in waiting state"}, status=400)
 
     service = ChatSessionService()
-    session = service.assign_agent(session, request.user)
+    try:
+        session = service.assign_agent(session, request.user)
+    except ChatNotWaiting as exc:
+        return JsonResponse({"error": exc.messages[0]}, status=400)
 
     return JsonResponse({"chat": _serialize_session(session)})
 
@@ -168,8 +172,16 @@ def transfer_chat(request, session_id):
         except (Department.DoesNotExist, ValueError, TypeError):
             return JsonResponse({"error": "Target department not found"}, status=404)
 
+    if to_agent is not None:
+        ensure_assignable(to_agent, session.ticket, to_department.pk if to_department else None)
+
     service = ChatSessionService()
-    session = service.transfer_chat(session, from_agent=request.user, to_agent=to_agent, to_department=to_department)
+    try:
+        session = service.transfer_chat(
+            session, from_agent=request.user, to_agent=to_agent, to_department=to_department
+        )
+    except ChatChanged as exc:
+        return JsonResponse({"error": exc.messages[0]}, status=400)
 
     return JsonResponse({"chat": _serialize_session(session)})
 

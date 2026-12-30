@@ -1,3 +1,7 @@
+import contextlib
+
+from django.core.exceptions import ValidationError
+from django.db import router, transaction
 from django.utils import timezone
 
 from escalated import chat_tokens
@@ -11,6 +15,14 @@ from escalated.signals import (
     chat_transferred,
     ticket_created,
 )
+
+
+class ChatNotWaiting(ValidationError):
+    """Somebody else took the chat, or it ended, before this agent could."""
+
+
+class ChatChanged(ValidationError):
+    """The chat ended, or went back to the queue, before it could be transferred."""
 
 
 class ChatSessionService:
@@ -59,25 +71,31 @@ class ChatSessionService:
 
     def assign_agent(self, session, agent):
         """
-        Assign an agent to a waiting chat session.
+        Assign an agent to a waiting chat session. Only one agent gets it:
+        ``ChatNotWaiting`` is raised once it is no longer waiting.
 
         Returns:
             ChatSession: The updated session.
         """
-        from django.core.exceptions import ValidationError
+        from escalated.ticket_access import ensure_assignable
 
-        from escalated.ticket_access import allows_ticket
-
-        if not allows_ticket(agent, session.ticket):
-            raise ValidationError("The agent cannot access this ticket.")
-        session.agent = agent
-        session.status = ChatSession.Status.ACTIVE
-        session.save(update_fields=["agent", "status", "updated_at"])
+        ensure_assignable(agent, session.ticket)
 
         ticket = session.ticket
-        ticket.assigned_to = agent
-        ticket.status = Ticket.Status.IN_PROGRESS
-        ticket.save(update_fields=["assigned_to", "status", "updated_at"])
+        with transaction.atomic(using=router.db_for_write(Ticket)):
+            # One statement, so of two agents accepting at once only one matches.
+            # Unscoped: the agent was checked above, and somebody who transfers
+            # a chat may not see its new department.
+            taken = ChatSession._base_manager.filter(pk=session.pk, status=ChatSession.Status.WAITING).update(
+                agent=agent, status=ChatSession.Status.ACTIVE, updated_at=timezone.now()
+            )
+            if not taken:
+                raise ChatNotWaiting("Chat is not in waiting state")
+            ticket.assigned_to = agent
+            ticket.status = Ticket.Status.IN_PROGRESS
+            ticket.save(update_fields=["assigned_to", "status", "updated_at"])
+        session.agent = agent
+        session.status = ChatSession.Status.ACTIVE
 
         chat_assigned.send(sender=ChatSession, session=session, ticket=ticket, agent=agent)
 
@@ -121,13 +139,13 @@ class ChatSessionService:
         Returns:
             ChatSession: The updated session.
         """
-        from django.core.exceptions import ValidationError
-
         from escalated.ticket_access import allows_ticket
 
         if to_agent is None and to_department is None:
             raise ValidationError("Provide an agent or a department.")
-        if to_agent is not None and not allows_ticket(to_agent, session.ticket):
+        if to_agent is not None and not allows_ticket(
+            to_agent, session.ticket, to_department.pk if to_department is not None else None
+        ):
             raise ValidationError("The agent cannot access this ticket.")
 
         ticket = session.ticket
@@ -135,18 +153,18 @@ class ChatSessionService:
         if to_department is not None:
             ticket.department = to_department
             ticket_fields.append("department")
-        if to_agent is not None:
-            session.agent = to_agent
-            ticket.assigned_to = to_agent
-            session.save(update_fields=["agent", "updated_at"])
-            ticket_fields.append("assigned_to")
-        else:
-            session.agent = None
-            session.status = ChatSession.Status.WAITING
-            ticket.assigned_to = None
-            session.save(update_fields=["agent", "status", "updated_at"])
-            ticket_fields.append("assigned_to")
-        ticket.save(update_fields=ticket_fields)
+        ticket_fields.append("assigned_to")
+        ticket.assigned_to = to_agent
+        changes = {"agent": to_agent, "updated_at": timezone.now()}
+        if to_agent is None:
+            changes["status"] = ChatSession.Status.WAITING
+        with transaction.atomic(using=router.db_for_write(Ticket)):
+            # Only while the chat is still in the state it was read in.
+            if not ChatSession._base_manager.filter(pk=session.pk, status=session.status).update(**changes):
+                raise ChatChanged("Chat is not active")
+            ticket.save(update_fields=ticket_fields)
+        for name, value in changes.items():
+            setattr(session, name, value)
 
         chat_transferred.send(
             sender=ChatSession,
@@ -162,7 +180,8 @@ class ChatSessionService:
 
             agent = ChatRoutingService().find_available_agent(department=to_department, ticket=ticket)
             if agent is not None:
-                self.assign_agent(session, agent)
+                with contextlib.suppress(ChatNotWaiting):
+                    self.assign_agent(session, agent)
                 session.refresh_from_db()
 
         return session

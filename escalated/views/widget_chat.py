@@ -10,6 +10,7 @@ unguessable token ``POST chat/start`` returns as ``id``:
 The original routes, which take ``session_id`` in the body, keep working.
 """
 
+import contextlib
 import json
 import time
 from datetime import timedelta
@@ -25,7 +26,7 @@ from escalated.models import ChatSession, EscalatedSetting
 from escalated.services import agent_panel
 from escalated.services.chat_availability_service import ChatAvailabilityService
 from escalated.services.chat_routing_service import ChatRoutingService
-from escalated.services.chat_session_service import ChatSessionService
+from escalated.services.chat_session_service import ChatNotWaiting, ChatSessionService
 from escalated.views import guest_verification
 from escalated.views.widget import _widget_enabled, active_department, chat_enabled, contract_validation_error
 from escalated.widget_embed import WidgetMetadata
@@ -190,7 +191,8 @@ def _start(request):
     routing_service = ChatRoutingService()
     agent = routing_service.find_available_agent(department=department, ticket=ticket)
     if agent:
-        session_service.assign_agent(session, agent)
+        with contextlib.suppress(ChatNotWaiting):  # An agent accepted it meanwhile.
+            session_service.assign_agent(session, agent)
         session.refresh_from_db()
 
     return ticket, session, None

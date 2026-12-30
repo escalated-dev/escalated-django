@@ -335,10 +335,11 @@ class PluginUIService:
         by this package yet, so their menu entries are not shared.
         """
         try:
-            from escalated.bridge.plugin_bridge import get_bridge
+            from escalated.bridge.plugin_bridge import active_names, get_bridge
 
             bridge = get_bridge()
             manifests = bridge.get_manifests() if bridge.is_booted() else {}
+            manifests = {name: manifests[name] for name in active_names(manifests)}
         except Exception:
             manifests = {}
 

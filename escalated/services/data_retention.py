@@ -9,13 +9,16 @@ Four settings in the key/value store (``EscalatedSetting``):
 
 All default to ``never``, which purges nothing. ``purge_expired_data`` applies
 them. Tickets have no soft delete in this package, so a purged ticket is deleted
-outright together with its replies, its attachments and their stored files.
+outright together with its replies, its attachments and their stored files, and
+the logged copies of its emails are emptied.
 """
 
 import logging
 from datetime import timedelta
 
 from django.contrib.contenttypes.models import ContentType
+from django.db import router, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 logger = logging.getLogger(__name__)
@@ -108,14 +111,48 @@ def _delete_attachments(queryset):
         batch = list(queryset.order_by("pk")[:_BATCH])
         if not batch:
             return deleted
+        ids = [a.pk for a in batch]
+        # Imported attachments can share a stored file; the last one takes it.
+        shared = set(
+            type(batch[0])
+            .objects.filter(file__in={a.file.name for a in batch if a.file})
+            .exclude(pk__in=ids)
+            .values_list("file", flat=True)
+        )
         for attachment in batch:
-            if attachment.file:
+            if attachment.file and attachment.file.name not in shared:
                 try:
                     attachment.file.delete(save=False)
                 except Exception:  # noqa: BLE001 - a missing file must not stop the purge
                     logger.warning("Could not delete stored file for attachment #%s", attachment.pk)
-        type(batch[0]).objects.filter(pk__in=[a.pk for a in batch]).delete()
+        type(batch[0]).objects.filter(pk__in=ids).delete()
         deleted += len(batch)
+
+
+def _clear_inbound_emails(ticket_ids, reply_ids):
+    """
+    Empty the logged emails of tickets. The Message-IDs stay as receipts:
+    without them a redelivered email would open a new ticket.
+    """
+    from escalated.models import InboundEmail
+
+    emails = InboundEmail.objects.filter(Q(ticket_id__in=ticket_ids) | Q(reply_id__in=reply_ids))
+    emails.filter(message_id__isnull=True).delete()
+    emails.update(
+        from_email="",
+        from_name=None,
+        to_email="",
+        subject="",
+        body_text=None,
+        body_html=None,
+        raw_headers=None,
+        error_message=None,
+        ticket=None,
+        reply=None,
+        # A pending record without a ticket would be processed again.
+        status=InboundEmail.Status.PROCESSED,
+        updated_at=timezone.now(),
+    )
 
 
 def _delete_tickets(queryset):
@@ -133,7 +170,9 @@ def _delete_tickets(queryset):
         _delete_attachments(Attachment.objects.filter(content_type=ticket_type, object_id__in=ids))
         if reply_ids:
             _delete_attachments(Attachment.objects.filter(content_type=reply_type, object_id__in=reply_ids))
-        Ticket.unrestricted.filter(pk__in=ids).delete()
+        with transaction.atomic(using=router.db_for_write(Ticket)):
+            _clear_inbound_emails(ids, reply_ids)
+            Ticket.unrestricted.filter(pk__in=ids).delete()
         deleted += len(ids)
 
 

@@ -39,7 +39,7 @@ def deliveries():
 
     with (
         patch("escalated.outbound_security.socket.getaddrinfo", return_value=PUBLIC_ADDRINFO),
-        patch("escalated.services.webhook_dispatcher.requests.post", side_effect=post),
+        patch("escalated.outbound_security.requests.Session.post", side_effect=post),
     ):
         yield sent
 

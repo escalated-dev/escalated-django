@@ -11,7 +11,7 @@ Any other key is now an error, never an attribute.
 import pytest
 
 from escalated.bridge.context_handler import ContextHandler
-from escalated.models import Contact, Reply, Tag, Ticket
+from escalated.models import Contact, Reply, Tag, Ticket, TicketActivity
 from tests.factories import TicketFactory, UserFactory
 
 
@@ -161,3 +161,27 @@ def test_contact_and_tag_create_take_their_contract_fields_only():
     tag = handler().handle("ctx.tags.create", {"data": {"name": "VIP", "color": "#ff0000"}})
     row = Tag.objects.get(pk=tag["id"])
     assert (row.name, row.slug, row.color) == ("VIP", "vip", "#ff0000")
+
+
+@pytest.mark.django_db
+def test_a_callback_outside_a_host_call_has_no_acting_user():
+    h = handler(UserFactory(username="ctx_badge_viewer"))
+    h.host_call_ids = True
+    ticket = TicketFactory(status="open")
+
+    def write(**call):
+        data = {"ticket_id": ticket.pk, "body": "x"}
+        created = h.handle("ctx.tickets.create", {"data": {"title": "T", "status": "in_progress"}, **call})
+        h.handle("ctx.tickets.update", {"id": ticket.pk, "data": {"priority": "urgent" if call else "high"}, **call})
+        reply = h.handle("ctx.replies.create", {"data": data, **call})
+        user = h.handle("ctx.currentUser", call)
+        return [
+            TicketActivity.objects.filter(ticket=created["id"], causer_object_id__isnull=False).exists(),
+            TicketActivity.objects.filter(ticket=ticket, type="priority_changed").latest("pk").causer_object_id
+            is not None,
+            Reply.objects.get(pk=reply["id"]).author_id is not None,
+            user is not None,
+        ]
+
+    assert write() == [False] * 4
+    assert write(host_call_id=1) == [True] * 4

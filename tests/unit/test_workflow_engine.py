@@ -133,7 +133,7 @@ class TestWorkflowEngine:
 
         with (
             patch("escalated.outbound_security.socket.getaddrinfo", return_value=PUBLIC_ADDRINFO),
-            patch("escalated.services.workflow_engine.requests.post") as mock_post,
+            patch("escalated.outbound_security.requests.Session.post") as mock_post,
         ):
             mock_post.return_value = MagicMock(status_code=302, text="redirect")
             self.engine._send_webhook({"type": "send_webhook", "url": "https://example.com/hook"}, ticket)
