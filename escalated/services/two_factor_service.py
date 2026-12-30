@@ -10,6 +10,7 @@ import secrets
 import time
 
 import pyotp
+from django.utils import timezone
 
 TRUE_VALUES = {"1", "true", "yes", "on"}
 
@@ -34,7 +35,7 @@ class TwoFactorService:
     def code_step(self, secret, code, now=None):
         """The time step a code is valid for right now (one step of drift either side), or None."""
         code = "".join(str(code or "").split())
-        if len(code) != self.DIGITS or not code.isdigit():
+        if len(code) != self.DIGITS or not (code.isascii() and code.isdigit()):
             return None
         now = int(now if now is not None else time.time())
         totp = pyotp.TOTP(secret, digits=self.DIGITS, interval=self.PERIOD)
@@ -71,17 +72,40 @@ class TwoFactorService:
         return True
 
     def use_recovery_code(self, two_factor, code):
-        """Use a recovery code: True, and it is removed, when it matches one."""
-        given = str(code or "").strip().upper()
-        if not given:
+        """
+        Use a recovery code: True, and it is removed, when it matches one. The
+        stored codes are read again under a lock, so a code works once, also
+        for two requests at the same moment.
+        """
+        from django.db import router, transaction
+        from django.db.models import F
+
+        from escalated.models import TwoFactor
+
+        given = str(code or "").strip()
+        # Checked before upper(), which turns some other characters into ASCII.
+        if not given or not given.isascii():
             return False
-        codes = list(two_factor.recovery_codes or [])
-        for index, candidate in enumerate(codes):
-            if hmac.compare_digest(str(candidate).upper().encode(), given.encode()):
-                codes.pop(index)
-                two_factor.recovery_codes = codes
-                two_factor.save(update_fields=["recovery_codes", "updated_at"])
-                return True
+        given = given.upper()
+        db = router.db_for_write(TwoFactor, instance=two_factor)
+        with transaction.atomic(using=db):
+            row = TwoFactor.objects.using(db).filter(pk=two_factor.pk)
+            # Written first: SQLite has no row locks, and there the write makes others wait.
+            row.update(user_id=F("user_id"))
+            stored = row.select_for_update().first()
+            codes = list(stored.recovery_codes or []) if stored else []
+            for index, candidate in enumerate(codes):
+                if hmac.compare_digest(str(candidate).upper().encode(), given.encode()):
+                    codes.pop(index)
+                    updated = (
+                        TwoFactor.objects.using(db)
+                        .filter(pk=stored.pk)
+                        .update(recovery_codes=codes, updated_at=timezone.now())
+                    )
+                    if updated != 1:
+                        return False
+                    two_factor.recovery_codes = codes
+                    return True
         return False
 
     def generate_recovery_codes(self):

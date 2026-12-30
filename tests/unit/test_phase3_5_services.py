@@ -101,7 +101,7 @@ class TestTwoFactorService:
 
     def test_verify_invalid_code(self):
         secret = self.service.generate_secret()
-        assert self.service.verify(secret, "000000") is False
+        assert self.service.verify(secret, "abcdef") is False
 
     def test_generate_recovery_codes(self):
         codes = self.service.generate_recovery_codes()

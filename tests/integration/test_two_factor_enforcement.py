@@ -14,10 +14,13 @@ import pytest
 from django.core.cache import cache
 from django.core.management import call_command
 from django.db import connection
+from django.db.models.signals import pre_delete
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
 from escalated.models import EscalatedSetting, TwoFactor
+from escalated.services.two_factor_service import TwoFactorService
 from tests.factories import ApiTokenFactory, DepartmentFactory, TicketFactory, UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -56,6 +59,12 @@ def enrol(user, recovery=("AAAA1111-BBBB2222", "CCCC3333-DDDD4444")):
 
 def code(secret, offset=0):
     return pyotp.TOTP(secret).at(int(time.time()) + offset * 30)
+
+
+def wrong_code(secret):
+    """Six digits that are not a code for any step near now."""
+    valid = {code(secret, offset) for offset in range(-2, 3)}
+    return next(c for c in (str(n).zfill(6) for n in range(10)) if c not in valid)
 
 
 def get(client, url):
@@ -146,8 +155,7 @@ def test_refuses_a_wrong_code_with_a_code_error(client, settings):
     user = staff()
     secret = enrol(user)
     client.force_login(user)
-    wrong = str((int(code(secret)) + 1) % 1_000_000).zfill(6)
-    response = post(client, CHALLENGE, {"code": wrong}, json_api=True)
+    response = post(client, CHALLENGE, {"code": wrong_code(secret)}, json_api=True)
     assert response.status_code == 422
     assert response.json()["errors"] == {"code": "That code is not valid."}
     assert get(client, reverse("escalated:agent_dashboard")).status_code == 302
@@ -182,14 +190,16 @@ def test_accepts_a_recovery_code_once(client, settings):
     assert TwoFactor.objects.get(user=user).recovery_codes == ["CCCC3333-DDDD4444"]
 
 
-def test_throttles_the_verify_route(client, settings):
+def test_throttles_the_verify_route(client, settings, monkeypatch):
+    now = timezone.now()
+    monkeypatch.setattr("escalated.views.two_factor.timezone.now", lambda: now)
     turn_on(settings)
     user = staff()
-    enrol(user)
+    wrong = wrong_code(enrol(user))
     client.force_login(user)
     for _ in range(5):
-        post(client, CHALLENGE, {"code": "000000"}, json_api=True)
-    assert post(client, CHALLENGE, {"code": "000000"}, json_api=True).status_code == 429
+        post(client, CHALLENGE, {"code": wrong}, json_api=True)
+    assert post(client, CHALLENGE, {"code": wrong}, json_api=True).status_code == 429
 
 
 def test_challenges_again_after_a_new_login(client, settings):
@@ -226,6 +236,181 @@ def test_does_not_let_an_unchallenged_session_switch_two_factor_off(client, sett
     assert TwoFactor.objects.filter(user=user).exists()
 
 
+# --- Turning it off --------------------------------------------------------------
+
+
+def enrolled_client(client, settings):
+    """A client that passed the challenge with a recovery code, so TOTP codes are unused."""
+    turn_on(settings)
+    user = staff()
+    secret = enrol(user)
+    client.force_login(user)
+    assert post(client, CHALLENGE, {"recovery_code": "AAAA1111-BBBB2222"}).status_code == 303
+    cache.clear()
+    return user, secret
+
+
+def test_an_authenticator_code_switches_two_factor_off(client, settings):
+    user, secret = enrolled_client(client, settings)
+    assert post(client, ENROL + "disable/", {"code": code(secret)}).status_code == 303
+    assert not TwoFactor.objects.filter(user=user).exists()
+
+
+def test_a_recovery_code_switches_two_factor_off(client, settings):
+    user, _ = enrolled_client(client, settings)
+    response = post(client, ENROL + "disable/", {"recovery_code": "cccc3333-dddd4444"}, json_api=True)
+    assert response.status_code == 200
+    assert response.json() == {"enabled": False}
+    assert not TwoFactor.objects.filter(user=user).exists()
+
+
+@pytest.mark.parametrize(
+    ("data", "field"),
+    [
+        ({}, "code"),
+        ({"code": ""}, "code"),
+        ({"code": "abcdef"}, "code"),
+        ({"code": ["123456"]}, "code"),
+        ({"code": {"a": 1}}, "code"),
+        ({"code": 123456}, "code"),
+        ({"code": "1" * 17}, "code"),
+        ({"code": "\u0661\u0662\u0663\u0664\u0665\u0666"}, "code"),
+        ({"recovery_code": "EEEE5555-FFFF6666"}, "recovery_code"),
+        ({"recovery_code": "AAAA1111-BBBB2222"}, "recovery_code"),
+        ({"recovery_code": ["CCCC3333-DDDD4444"]}, "recovery_code"),
+        ({"recovery_code": "\ud800"}, "recovery_code"),
+    ],
+)
+def test_a_missing_or_wrong_code_does_not_switch_two_factor_off(client, settings, data, field):
+    user, _ = enrolled_client(client, settings)
+    response = post(client, ENROL + "disable/", data, json_api=True)
+    assert response.status_code == 422
+    assert list(response.json()["errors"]) == [field]
+
+    assert post(client, ENROL + "disable/", data).status_code == 303
+    # The session keeps the error, not what was sent.
+    assert client.session["escalated_two_factor_errors"] == response.json()["errors"]
+    page = get(client, ENROL).json()["props"]
+    assert page["enabled"] is True
+    assert list(page["errors"]) == [field]
+    enrolment = TwoFactor.objects.get(user=user)
+    assert enrolment.recovery_codes == ["CCCC3333-DDDD4444"]
+    assert enrolment.last_used_step is None
+
+
+def test_six_wrong_digits_do_not_switch_two_factor_off(client, settings):
+    user, secret = enrolled_client(client, settings)
+    assert post(client, ENROL + "disable/", {"code": wrong_code(secret)}, json_api=True).status_code == 422
+    assert TwoFactor.objects.filter(user=user).exists()
+
+
+def test_a_setup_confirmed_while_it_is_being_removed_stays(client, settings, monkeypatch):
+    user, _ = enrolled_client(client, settings)
+    # The row reads as unfinished, though it is confirmed by the time of the delete.
+    monkeypatch.setattr(TwoFactor, "is_confirmed", lambda self: False)
+    response = post(client, ENROL + "disable/", {}, json_api=True)
+    assert response.status_code == 422
+    assert list(response.json()["errors"]) == ["code"]
+    assert TwoFactor.objects.filter(user=user).exists()
+
+
+def test_a_recovery_code_is_refused_for_a_copy_read_before_it_was_used_or_removed():
+    user = staff()
+    enrol(user)
+    service = TwoFactorService()
+    first, second = TwoFactor.objects.get(user=user), TwoFactor.objects.get(user=user)
+    assert service.use_recovery_code(first, "AAAA1111-BBBB2222") is True
+    assert service.use_recovery_code(second, "AAAA1111-BBBB2222") is False
+    assert TwoFactor.objects.get(user=user).recovery_codes == ["CCCC3333-DDDD4444"]
+
+    TwoFactor.objects.filter(user=user).delete()
+    assert service.use_recovery_code(second, "CCCC3333-DDDD4444") is False
+
+
+def test_the_enrolment_is_written_before_it_is_read_under_the_lock(client, settings):
+    # SQLite has no row locks: reading first makes simultaneous requests fail there.
+    def statements(queries):
+        return [q["sql"].split()[0] for q in queries if TwoFactor._meta.db_table in q["sql"]]
+
+    user, _ = enrolled_client(client, settings)
+    two_factor = TwoFactor.objects.get(user=user)
+    with CaptureQueriesContext(connection) as queries:
+        assert TwoFactorService().use_recovery_code(two_factor, "CCCC3333-DDDD4444")
+    assert statements(queries) == ["UPDATE", "SELECT", "UPDATE"]
+
+    TwoFactor.objects.filter(user=user).update(confirmed_at=None)
+    with CaptureQueriesContext(connection) as queries:
+        post(client, ENROL + "disable/", {})
+    assert statements(queries)[-3:] == ["UPDATE", "SELECT", "DELETE"]
+
+
+def test_a_code_used_at_the_challenge_does_not_switch_two_factor_off(client, settings):
+    turn_on(settings)
+    user = staff()
+    once = code(enrol(user))
+    client.force_login(user)
+    assert post(client, CHALLENGE, {"code": once}).status_code == 303
+    assert post(client, ENROL + "disable/", {"code": once}, json_api=True).status_code == 422
+    assert TwoFactor.objects.filter(user=user).exists()
+
+
+def test_an_unfinished_setup_is_removed_without_a_code(client, settings):
+    turn_on(settings)
+    user = staff()
+    client.force_login(user)
+    post(client, ENROL + "setup/", {})
+    assert TwoFactor.objects.filter(user=user).exists()
+    for _ in range(2):  # the second time there is none
+        assert post(client, ENROL + "disable/", {}).status_code == 303
+        assert not TwoFactor.objects.filter(user=user).exists()
+
+
+def test_switching_off_and_the_challenge_share_one_limit(client, settings, monkeypatch):
+    now = timezone.now()
+    monkeypatch.setattr("escalated.views.two_factor.timezone.now", lambda: now)
+    user, secret = enrolled_client(client, settings)
+    for _ in range(3):
+        assert post(client, ENROL + "disable/", {"code": "x"}, json_api=True).status_code == 422
+    for _ in range(2):
+        assert post(client, CHALLENGE, {"code": "x"}, json_api=True).status_code == 422
+    assert post(client, ENROL + "disable/", {"code": code(secret)}, json_api=True).status_code == 429
+    assert TwoFactor.objects.filter(user=user).exists()
+
+
+@pytest.mark.parametrize("kind", ["code", "recovery_code"])
+def test_a_failed_removal_does_not_use_up_the_code(client, settings, kind):
+    user, secret = enrolled_client(client, settings)
+
+    def fail(**kwargs):
+        raise RuntimeError("delete failed")
+
+    pre_delete.connect(fail, sender=TwoFactor)
+    try:
+        with pytest.raises(RuntimeError):
+            post(client, ENROL + "disable/", {kind: code(secret) if kind == "code" else "CCCC3333-DDDD4444"})
+    finally:
+        pre_delete.disconnect(fail, sender=TwoFactor)
+    enrolment = TwoFactor.objects.get(user=user)
+    assert enrolment.last_used_step is None
+    assert enrolment.recovery_codes == ["CCCC3333-DDDD4444"]
+
+
+def test_a_removal_that_removes_nothing_does_not_use_up_the_code(client, settings, monkeypatch):
+    user, _ = enrolled_client(client, settings)
+    monkeypatch.setattr("django.db.models.query.QuerySet.delete", lambda self: (0, {}))
+    response = post(client, ENROL + "disable/", {"recovery_code": "CCCC3333-DDDD4444"}, json_api=True)
+    monkeypatch.undo()
+    assert response.status_code == 422
+    assert TwoFactor.objects.get(user=user).recovery_codes == ["CCCC3333-DDDD4444"]
+
+
+def test_a_recovery_code_with_a_character_that_uppercases_to_ascii_is_refused():
+    user = staff()
+    enrol(user, recovery=("FFFF3333-DDDD4444",))
+    # U+FB00 uppercases to "FF".
+    assert TwoFactorService().use_recovery_code(TwoFactor.objects.get(user=user), "\ufb00FF3333-DDDD4444") is False
+
+
 def test_lets_an_agent_enrol_with_the_secret_sealed_at_rest(client, settings):
     turn_on(settings)
     agent = staff()
@@ -233,6 +418,7 @@ def test_lets_an_agent_enrol_with_the_secret_sealed_at_rest(client, settings):
     page = get(client, ENROL).json()
     assert page["component"] == "Escalated/Admin/Settings/TwoFactor"
     assert page["props"]["enabled"] is False and page["props"]["required"] is False
+    assert page["props"]["disable_requires_code"] is True
 
     assert post(client, ENROL + "setup/", {}).status_code == 303
     shown = get(client, ENROL).json()["props"]

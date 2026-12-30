@@ -6,8 +6,23 @@ All notable changes to this project will be documented in this file.
 
 ### Security
 
-- The chat widget keeps only known-safe HTML elements and attributes in replies and knowledge base articles. The bundle is built from `@escalated-dev/escalated` 0.12.16.
 - Django 5.2.17 to 5.2.19, 6.0.8 to 6.0.10 and 6.1.1 to 6.1.3 can no longer be installed with this package. They are affected by Django security advisories fixed in 5.2.20, 6.0.11 and 6.1.4. Upgrade Django within its series first; later 5.2 releases are still supported.
+
+## [0.8.6] - 2026-12-29
+
+### Security
+
+- The chat widget keeps only known-safe HTML elements and attributes in replies and knowledge base articles. The bundle is built from `@escalated-dev/escalated` 0.12.16.
+- Turning two-factor off needs an authenticator or recovery code. Attempts count towards the sign-in challenge's limit.
+- A recovery code can be used only once, also by two sign-ins at the same moment.
+
+### Fixed
+
+- A two-factor or recovery code with non-ASCII characters other than spaces is refused as not valid. It caused a server error.
+
+### Upgrading
+
+- Update the published UI assets together with this version. Older ones do not ask for the code that turning two-factor off now needs.
 
 ## [0.8.5] - 2026-12-19
 
