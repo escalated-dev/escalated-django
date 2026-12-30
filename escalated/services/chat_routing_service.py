@@ -1,6 +1,7 @@
 import random
 
-from escalated.models import AgentProfile, ChatRoutingRule, ChatSession
+from escalated.models import ChatRoutingRule, ChatSession
+from escalated.services.chat_availability_service import ChatAvailabilityService
 
 
 class ChatRoutingService:
@@ -93,12 +94,4 @@ class ChatRoutingService:
 
     def _get_online_agents(self, department=None):
         """Get active staff who are online for chat."""
-        from escalated.ticket_access import is_active_staff
-
-        profiles = AgentProfile.objects.filter(chat_status=AgentProfile.ChatStatus.ONLINE)
-
-        if department:
-            agent_ids = department.agents.values_list("pk", flat=True)
-            profiles = profiles.filter(user_id__in=agent_ids)
-
-        return [p.user for p in profiles.select_related("user") if is_active_staff(p.user)]
+        return ChatAvailabilityService().get_online_agents(department)

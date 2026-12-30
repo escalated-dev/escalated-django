@@ -67,10 +67,10 @@ class MacroService:
                     if value:
                         self.ticket_service.reply(ticket, user, {"body": str(value)})
                 elif action_type == "department":
-                    try:
-                        dept = Department.objects.get(pk=int(value))
+                    dept = self._department(value)
+                    if dept:
                         self.ticket_service.change_department(ticket, user, dept)
-                    except Department.DoesNotExist:
+                    else:
                         logger.warning(f"Macro action 'department' skipped: department {value} not found")
                 else:
                     logger.warning(f"Unknown macro action type: {action_type}")
@@ -91,6 +91,13 @@ class MacroService:
         "add_note": "note",
     }
 
+    @staticmethod
+    def _department(value):
+        try:
+            return Department.objects.filter(pk=int(value)).first()
+        except (TypeError, ValueError):
+            return None
+
     @classmethod
     def _authorize(cls, macro, ticket, user):
         granted = set(access.user_permissions(user)) if access.feature_enabled("roles_permissions") else None
@@ -104,7 +111,7 @@ class MacroService:
                         raise PermissionDenied(f"You do not have the required permission: {slug}")
             if action_type == "department":
                 # The actions after a move find the ticket in the new department.
-                department = Department.objects.filter(pk=value).first() if str(value).isdigit() else None
+                department = cls._department(value)
                 department_id = department.pk if department else department_id
             if action_type == "assign":
                 try:

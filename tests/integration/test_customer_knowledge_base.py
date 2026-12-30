@@ -186,3 +186,18 @@ def test_a_vote_stays_on_the_articles_own_database(kb):
         article.mark_helpful()
 
     assert type(article).objects.get(pk=article.pk).helpful_count == 0
+
+
+@pytest.mark.django_db
+def test_a_reader_votes_once_whichever_replica_served_the_article(kb, settings):
+    class Router:
+        def db_for_write(self, model, **hints):
+            return "default"
+
+    settings.DATABASE_ROUTERS = [Router()]
+    for replica in ("replica-1", "replica-2"):
+        article = Article.objects.using("default").get(slug="refunds")
+        article._state.db = replica
+        article.record_vote(True, "reader")
+
+    assert Article.objects.using("default").get(slug="refunds").helpful_count == 1

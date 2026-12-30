@@ -45,8 +45,8 @@ All notable changes to this project will be documented in this file.
 - Each `poll_imap` run goes on after the last message of the run before and then starts again at the oldest, so mail that stays unread no longer holds up the rest. The place is kept in the cache, which has to be shared between processes (Redis, Memcached or the database cache).
 - `escalated_plugin_cron` runs nothing while `PLUGINS_ENABLED` is off.
 - A macro that assigns a ticket to a user who no longer exists is refused and changes nothing. It ran its other actions before.
-- Chats are routed only to active staff.
-- `dispatch_newsletters` with a read replica sends a newsletter as it was last saved. Inbound mail that is taken over from an interrupted worker is handled the same way.
+- Chats are routed only to active staff, and the widget shows chat as available only when one of them is online.
+- `dispatch_newsletters` with a read replica sends a newsletter as it was last saved, and marks it sent only when no delivery is left. Inbound mail that is taken over from an interrupted worker is handled the same way.
 - An emailed reply and the reopening of its ticket are saved together. A workflow that runs on the reply no longer closes the ticket again. The reopening is announced before the reply.
 - A plugin runtime that stops reading what it is sent is stopped and started again. It blocked every later plugin call of the process.
 - `poll_imap` reports how many messages are really left unread.

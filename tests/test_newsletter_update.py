@@ -15,6 +15,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from escalated.models import Contact, Newsletter, NewsletterDelivery, NewsletterList, Permission, Role
+from escalated.services.newsletter.dispatcher import NewsletterDispatcher
 from escalated.services.newsletter.planner import NewsletterPlanner
 from escalated.services.newsletter.renderer import NewsletterRenderer
 from tests.factories import UserFactory
@@ -307,3 +308,29 @@ def test_a_claimed_newsletter_is_read_where_it_was_claimed(newsletter, settings)
         call_command("dispatch_newsletters")
 
     assert [call.args[0].pk for call in plan.call_args_list] == [nl.pk]
+
+
+def test_deliveries_are_counted_where_they_are_written(newsletter, settings):
+    class Router:
+        def db_for_read(self, model, **hints):
+            return "replica" if model is NewsletterDelivery else None  # Does not exist here.
+
+    settings.ESCALATED = {**settings.ESCALATED, "newsletter_auto_pause_threshold": 1}
+    nl = newsletter("sending")
+    for number, status in enumerate(("bounced", "pending")):
+        contact = Contact.objects.create(email=f"{status}@example.com")
+        NewsletterDelivery.objects.create(
+            newsletter_id=nl.pk,
+            contact_id=contact.pk,
+            email_at_send=contact.email,
+            status=status,
+            tracking_token=str(number) * 40,
+        )
+    settings.DATABASE_ROUTERS = [Router()]
+
+    NewsletterDispatcher()._finalize_completed_newsletters()
+    nl.refresh_from_db()
+    assert nl.status == "sending"
+    NewsletterDispatcher()._check_auto_pause()
+    nl.refresh_from_db()
+    assert nl.status == "paused"

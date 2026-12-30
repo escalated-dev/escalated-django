@@ -10,6 +10,7 @@ from django.urls import reverse
 
 from escalated.access import required_for
 from escalated.models import AgentProfile, ApiToken, ChatSession, Macro, Permission, Role, Ticket, TicketStatus
+from escalated.services.chat_availability_service import ChatAvailabilityService
 from escalated.services.chat_routing_service import ChatRoutingService
 from escalated.services.chat_session_service import ChatChanged, ChatNotWaiting, ChatSessionService
 from escalated.services.macro_service import MacroService
@@ -258,6 +259,28 @@ def test_chats_are_routed_to_active_staff_only(agent, customer):
             ChatSessionService().assign_agent(session, user)
     assert ChatRoutingService().find_available_agent(ticket=ticket) == agent
     assert ChatRoutingService().evaluate_routing()["total_online_agents"] == 1
+
+
+def test_chat_is_available_only_with_an_agent_to_route_to(agent, customer):
+    AgentProfile.objects.create(user=customer, chat_status=AgentProfile.ChatStatus.ONLINE)
+    assert not ChatAvailabilityService().is_available()
+
+    AgentProfile.objects.create(user=agent, chat_status=AgentProfile.ChatStatus.ONLINE)
+    assert ChatAvailabilityService().get_online_agents() == [agent]
+
+
+def test_a_department_id_is_read_the_same_way_when_a_macro_is_checked(settings, agent):
+    settings.ESCALATED = {**getattr(settings, "ESCALATED", {}), "VISIBILITY": "department"}
+    here, there = DepartmentFactory(), DepartmentFactory()
+    target = UserFactory(username="target")
+    here.agents.add(target)
+    ticket = TicketFactory(department=here, assigned_to=None)
+    macro = macro_by(agent, {"type": "department", "value": f" {there.pk} "}, {"type": "assign", "value": target.pk})
+
+    with pytest.raises(ValidationError):
+        MacroService().apply(macro, ticket, UserFactory(username="admin", is_staff=True))
+    ticket.refresh_from_db()
+    assert ticket.department == here
 
 
 FORM = "application/x-www-form-urlencoded"

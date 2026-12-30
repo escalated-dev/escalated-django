@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 from django.conf import settings
 from django.core.cache import cache
 from django.core.mail import EmailMultiAlternatives
+from django.db import router
 from django.db.models import F, Q
 from django.utils import timezone
 
@@ -154,10 +155,10 @@ class NewsletterDispatcher:
         )
 
     def _finalize_completed_newsletters(self) -> None:
-        for n in Newsletter.objects.filter(status="sending"):
-            has_remaining = NewsletterDelivery.objects.filter(
-                newsletter_id=n.id, status__in=["pending", "queued"]
-            ).exists()
+        # A read replica may not have the newest deliveries yet.
+        deliveries = NewsletterDelivery.objects.using(router.db_for_write(NewsletterDelivery))
+        for n in Newsletter.objects.using(router.db_for_write(Newsletter)).filter(status="sending"):
+            has_remaining = deliveries.filter(newsletter_id=n.id, status__in=["pending", "queued"]).exists()
             if not has_remaining:
                 n.status = "sent"
                 if not n.sent_at:
@@ -167,10 +168,11 @@ class NewsletterDispatcher:
     def _check_auto_pause(self) -> None:
         threshold = int(_conf("newsletter_auto_pause_threshold", 100))
         rate = float(_conf("newsletter_auto_pause_bounce_rate", 0.05))
+        deliveries = NewsletterDelivery.objects.using(router.db_for_write(NewsletterDelivery))
         terminal_statuses = ["sent", "bounced", "complained", "failed"]
-        for n in Newsletter.objects.filter(status="sending"):
+        for n in Newsletter.objects.using(router.db_for_write(Newsletter)).filter(status="sending"):
             sample = list(
-                NewsletterDelivery.objects.filter(newsletter_id=n.id, status__in=terminal_statuses)
+                deliveries.filter(newsletter_id=n.id, status__in=terminal_statuses)
                 .order_by("id")
                 .values_list("status", flat=True)[:threshold]
             )

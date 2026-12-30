@@ -291,7 +291,7 @@ class TestChatAvailabilityService:
         assert service.is_available() is False
 
     def test_available_with_online_agent(self):
-        user = UserFactory(username="avail_agent")
+        user = UserFactory(username="avail_agent", is_staff=True)
         AgentProfile.objects.create(user=user, chat_status=AgentProfile.ChatStatus.ONLINE)
 
         service = ChatAvailabilityService()
@@ -456,7 +456,7 @@ class TestWidgetChatViews:
         assert data["available"] is False
 
     def test_availability_with_agent(self, client):
-        user = UserFactory(username="widget_agent")
+        user = UserFactory(username="widget_agent", is_staff=True)
         AgentProfile.objects.create(user=user, chat_status=AgentProfile.ChatStatus.ONLINE)
 
         response = client.get("/support/widget/chat/availability/")

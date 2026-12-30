@@ -1832,7 +1832,8 @@ class Article(models.Model):
         article for as long as the cache remembers them, up to a year; later
         votes are ignored. A cache that keeps nothing counts every vote.
         """
-        digest = hashlib.sha256(f"{self._state.db}|{self._meta.db_table}|{self.pk}|{voter}".encode()).hexdigest()
+        db = router.db_for_write(type(self), instance=self)
+        digest = hashlib.sha256(f"{db}|{self._meta.db_table}|{self.pk}|{voter}".encode()).hexdigest()
         key = f"escalated.article-vote.{digest}"
         if not cache.add(key, True, 365 * 24 * 60 * 60):
             return
