@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- Django 5.2.17 to 5.2.19, 6.0.8 to 6.0.10 and 6.1.1 to 6.1.3 can no longer be installed with this package. They are affected by Django security advisories fixed in 5.2.20, 6.0.11 and 6.1.4. Upgrade Django within its series first; later 5.2 releases are still supported.
+
 ## [0.8.6] - 2026-12-29
 
 ### Security
