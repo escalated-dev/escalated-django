@@ -207,7 +207,7 @@ class InboundEmailService:
             )
         except InboundEmailTakenOver:
             logger.warning(f"Inbound email {inbound.pk} was taken over by another worker")
-            inbound.refresh_from_db()
+            inbound.refresh_from_db(using=router.db_for_write(InboundEmail))
         except InboundEmailService.RETRYABLE as exc:
             # Without the record, the next delivery of this mail starts afresh.
             unsaved = InboundEmail.objects.filter(
@@ -227,7 +227,7 @@ class InboundEmailService:
             InboundEmail.objects.filter(
                 pk=inbound.pk, updated_at=inbound.updated_at, status=InboundEmail.Status.PENDING
             ).update(status=InboundEmail.Status.FAILED, error_message=str(exc), updated_at=timezone.now())
-            inbound.refresh_from_db()
+            inbound.refresh_from_db(using=router.db_for_write(InboundEmail))
             logger.error(f"Failed to process inbound email from {message.from_email}: {exc}")
 
         return inbound
@@ -254,7 +254,7 @@ class InboundEmailService:
             updated_at__lt=stale_before,
         ).update(**fields, updated_at=timezone.now())
         if claimed:
-            inbound.refresh_from_db()
+            inbound.refresh_from_db(using=router.db_for_write(InboundEmail))
         return bool(claimed)
 
     @staticmethod
@@ -278,7 +278,7 @@ class InboundEmailService:
         )
         if finished:
             logger.warning(f"Inbound email {inbound.pk} was interrupted; its attachments may be missing")
-            inbound.refresh_from_db()
+            inbound.refresh_from_db(using=router.db_for_write(InboundEmail))
 
     @staticmethod
     def _link(inbound: InboundEmail, ticket=None, reopen: bool = False):
@@ -300,10 +300,14 @@ class InboundEmailService:
             )
             if not held.update(**links):
                 raise InboundEmailTakenOver
-            if reopen and Ticket.objects.filter(pk=ticket.pk, status=ticket.status).update(
-                status=Ticket.Status.REOPENED, resolved_at=None, closed_at=None, updated_at=timezone.now()
-            ):
-                inbound.reopened_from = ticket.status
+            if reopen:
+                old_status = ticket.status
+                if Ticket.objects.filter(pk=ticket.pk, status=old_status).update(
+                    status=Ticket.Status.REOPENED, resolved_at=None, closed_at=None, updated_at=timezone.now()
+                ):
+                    inbound.reopened_from = old_status
+                # What saves the ticket on the reply's signals must not close it again.
+                ticket.refresh_from_db(using=router.db_for_write(Ticket))
             for name, value in links.items():
                 setattr(inbound, name, value)
 

@@ -79,6 +79,8 @@ while True:
     elif method == "badge":
         if params["component"] == "Slow":
             time.sleep(1.5)
+        if params["component"] == "Stuck":
+            time.sleep(20)
         result = str((ctx(call, "ctx.currentUser") or {}).get("id"))
     else:
         result = params
@@ -190,6 +192,23 @@ def test_a_late_answer_does_not_reach_the_next_call(bridge):
     ):
         assert bridge.badge("demo", "Count", _user(2)) == "2"
     assert asked == [1]
+
+
+@pytest.mark.django_db
+def test_a_runtime_that_does_not_read_is_replaced(bridge):
+    with patch.object(plugin_bridge, "TIMEOUT_FILTER", 0.5):
+        assert bridge.badge("demo", "Stuck", _user(1)) is None
+        stuck = bridge._rpc
+        started = time.monotonic()
+        value = "x" * 2_000_000
+        assert bridge.apply_filter("title", value) == value  # More than the pipe holds.
+        assert time.monotonic() - started < 10
+
+    assert bridge.apply_filter("title", "Hi") == "Hi é"
+    assert bridge._rpc is not stuck
+    while not stuck._stdin.closed and time.monotonic() - started < 15:
+        time.sleep(0.05)
+    assert stuck._stdin.closed
 
 
 def test_the_default_command_is_the_runtimes_entry_point():

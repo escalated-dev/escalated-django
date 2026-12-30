@@ -78,9 +78,10 @@ class Command(BaseCommand):
 
         processed = 0
         failed = 0
+        read = 0
 
         def handle(message, error, mailbox_id):
-            nonlocal processed, failed
+            nonlocal processed, failed, read
             inbound = self._process(InboundEmailService, message, error, mailbox_id)
             if inbound is not None and inbound.status == "processed":
                 processed += 1
@@ -88,7 +89,9 @@ class Command(BaseCommand):
                 failed += 1
             # Read once there is a record of the outcome, a failed one
             # included. One still pending is offered again later.
-            return inbound is not None and inbound.status != "pending"
+            done = inbound is not None and inbound.status != "pending"
+            read += done
+            return done
 
         try:
             count = IMAPAdapter().poll(handle, self.limit)
@@ -107,8 +110,8 @@ class Command(BaseCommand):
             return
 
         self.stdout.write(self.style.SUCCESS(f"IMAP poll complete: {processed} processed, {failed} failed."))
-        if count > self.limit:
-            self.stdout.write(f"{count - self.limit} message(s) left unread for the next poll (--limit={self.limit}).")
+        if count > read:
+            self.stdout.write(f"{count - read} message(s) left unread for a later poll (--limit={self.limit}).")
 
     def _process(self, service, message, error, mailbox_id):
         """Process one message and return its record, or None when nothing could be recorded."""

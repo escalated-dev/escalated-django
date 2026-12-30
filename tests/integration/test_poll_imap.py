@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from escalated import signals
 from escalated.mail.adapters.imap import IMAPAdapter
-from escalated.models import InboundEmail, Reply, Ticket
+from escalated.models import InboundEmail, Reply, Ticket, Workflow
 from escalated.services.inbound_email_service import InboundEmailService
 from tests.factories import UserFactory
 
@@ -321,3 +321,51 @@ def test_reopening_does_not_write_over_a_later_change(mailbox):
     ticket.refresh_from_db()
     assert (ticket.status, ticket.assigned_to) == ("reopened", agent)
     assert reopened == [ticket.pk]
+
+
+def test_a_workflow_on_the_reply_does_not_close_the_ticket_again(mailbox):
+    now = timezone.now()
+    ticket = Ticket.objects.create(
+        subject="T", description="D", guest_email="jane@example.com", status="closed", resolved_at=now, closed_at=now
+    )
+    Workflow.objects.create(
+        name="Raise",
+        trigger_event="reply.created",
+        conditions={"all": []},
+        actions=[{"type": "change_priority", "value": "urgent"}],
+    )
+    mailbox.messages = {b"1": mail(f"Re: [{ticket.reference}]", "<1@x>")}
+    poll()
+
+    ticket.refresh_from_db()
+    assert (ticket.priority, ticket.status) == ("urgent", "reopened")
+    assert (ticket.resolved_at, ticket.closed_at) == (None, None)
+
+
+class LaggingReplica:
+    """Sends reads of inbound emails to a replica, which does not exist here."""
+
+    def db_for_read(self, model, **hints):
+        return "replica" if model is InboundEmail else None
+
+    def db_for_write(self, model, **hints):
+        return None
+
+
+def test_a_record_taken_over_is_read_where_it_was_claimed(mailbox, settings):
+    mailbox.messages = {b"1": mail("First", "<1@x>")}
+    InboundEmail.objects.create(message_id="<1@x>", from_email="jane@example.com", to_email="", subject="First")
+    make_stale()
+    settings.DATABASE_ROUTERS = [LaggingReplica()]
+    poll()
+
+    assert mailbox.seen == [b"1"]
+    assert InboundEmail.objects.using("default").get().status == "processed"
+
+
+def test_the_mail_left_unread_is_counted(mailbox):
+    with patch.object(InboundEmailService, "_find_ticket", side_effect=[OperationalError("locked"), None]):
+        output = poll(limit=2)
+
+    assert mailbox.seen == [b"2"]
+    assert "2 message(s) left unread" in output

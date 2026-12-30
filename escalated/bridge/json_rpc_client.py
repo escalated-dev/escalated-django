@@ -7,6 +7,7 @@ runtime can send ctx.* callback requests back to the host while we are
 waiting for a response to our own request.
 """
 
+import contextlib
 import json
 import logging
 import queue
@@ -21,6 +22,9 @@ MAX_MESSAGE_SIZE = 10 * 1024 * 1024
 # Lines read from the runtime and not handled yet
 MAX_WAITING_LINES = 1000
 
+# How long the runtime may take to read an answer to one of its ctx calls
+WRITE_TIMEOUT_SECONDS = 10
+
 
 class JsonRpcError(RuntimeError):
     """Raised when the runtime returns a JSON-RPC error object."""
@@ -32,6 +36,10 @@ class JsonRpcError(RuntimeError):
 
 class JsonRpcTimeout(RuntimeError):
     """Raised when the runtime does not answer a call in time."""
+
+
+class JsonRpcWriteTimeout(JsonRpcTimeout):
+    """Raised when the runtime does not read what it is sent. It cannot be used again."""
 
 
 class JsonRpcClient:
@@ -64,6 +72,10 @@ class JsonRpcClient:
         self._lines: queue.Queue = queue.Queue(maxsize=MAX_WAITING_LINES)
         self._closed = False
         threading.Thread(target=self._read_stdout, name="escalated-plugin-stdout", daemon=True).start()
+        # Another one writes stdin: a write blocks while the pipe is full.
+        self._writes: queue.Queue = queue.Queue()
+        self.write_blocked = False
+        threading.Thread(target=self._write_stdin, name="escalated-plugin-stdin", daemon=True).start()
 
     # ------------------------------------------------------------------
     # Public API
@@ -114,17 +126,19 @@ class JsonRpcClient:
             },
             ensure_ascii=False,
         )
+        deadline = time.monotonic() + timeout_seconds
         self._waiting.append(msg_id)
         try:
-            self._write_line(message)
-            return self._wait_for_response(msg_id, timeout_seconds, ctx_handler)
+            self._write_line(message, timeout_seconds)
+            return self._wait_for_response(msg_id, deadline - time.monotonic(), ctx_handler)
         finally:
             self._waiting.remove(msg_id)
             self._answers.pop(msg_id, None)
 
     def close(self) -> None:
-        """Stop reading from the runtime."""
+        """Stop reading from and writing to the runtime."""
         self._closed = True
+        self._writes.put(None)
 
     def notify(self, method: str, params: dict) -> None:
         """Send a JSON-RPC notification (no response expected)."""
@@ -198,7 +212,7 @@ class JsonRpcClient:
                 continue
         return False
 
-    def _wait_for_response(self, expected_id: int, timeout_seconds: int, ctx_handler) -> object:
+    def _wait_for_response(self, expected_id: int, timeout_seconds: float, ctx_handler) -> object:
         """Block until we receive the response for expected_id."""
         deadline = time.monotonic() + timeout_seconds
 
@@ -292,10 +306,32 @@ class JsonRpcClient:
             if msg_id is not None:
                 self.respond_error(int(msg_id), -32000, str(exc))
 
-    def _write_line(self, data: str) -> None:
+    def _write_line(self, data: str, timeout_seconds: float = WRITE_TIMEOUT_SECONDS) -> None:
         """Write a newline-terminated line to the subprocess stdin."""
+        if self.write_blocked:
+            raise JsonRpcWriteTimeout("The plugin runtime does not read its input")
+        if self._closed:
+            raise RuntimeError("The plugin runtime was stopped")
+
+        outcome: queue.Queue = queue.Queue()
+        self._writes.put((data + "\n", outcome))
         try:
-            self._stdin.write(data + "\n")
-            self._stdin.flush()
-        except OSError as exc:
-            raise RuntimeError(f"Failed to write to plugin runtime stdin: {exc}") from exc
+            error = outcome.get(timeout=timeout_seconds)
+        except queue.Empty:
+            self.write_blocked = True
+            raise JsonRpcWriteTimeout("The plugin runtime does not read its input") from None
+        if error is not None:
+            raise RuntimeError(f"Failed to write to plugin runtime stdin: {error}") from error
+
+    def _write_stdin(self) -> None:
+        """Write the lines in turn and tell each caller how it went."""
+        for line, outcome in iter(self._writes.get, None):
+            try:
+                self._stdin.write(line)
+                self._stdin.flush()
+                outcome.put(None)
+            except (OSError, ValueError) as exc:
+                outcome.put(exc)
+        # Closing waits for a write in progress, so it is done here.
+        with contextlib.suppress(OSError, ValueError):
+            self._stdin.close()

@@ -46,8 +46,10 @@ All notable changes to this project will be documented in this file.
 - `escalated_plugin_cron` runs nothing while `PLUGINS_ENABLED` is off.
 - A macro that assigns a ticket to a user who no longer exists is refused and changes nothing. It ran its other actions before.
 - Chats are routed only to active staff.
-- `dispatch_newsletters` with a read replica sends a newsletter as it was last saved.
-- An emailed reply and the reopening of its ticket are saved together.
+- `dispatch_newsletters` with a read replica sends a newsletter as it was last saved. Inbound mail that is taken over from an interrupted worker is handled the same way.
+- An emailed reply and the reopening of its ticket are saved together. A workflow that runs on the reply no longer closes the ticket again.
+- A plugin runtime that stops reading what it is sent is stopped and started again. It blocked every later plugin call of the process.
+- `poll_imap` reports how many messages are really left unread.
 - A vote on an article is counted in the database the article was loaded from.
 - A newsletter that cannot be started no longer holds up the others. `dispatch_newsletters` logs it, sends the rest and ends with an error.
 

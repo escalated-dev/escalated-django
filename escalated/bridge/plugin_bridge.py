@@ -360,10 +360,13 @@ class PluginBridge:
                 handler.serving = before[2]
 
     def _call(self, method: str, params: dict, timeout: int) -> object:
-        from escalated.bridge.json_rpc_client import JsonRpcTimeout
+        from escalated.bridge.json_rpc_client import JsonRpcTimeout, JsonRpcWriteTimeout
 
         try:
             return self._rpc.call(method, params, timeout, self._context_handler.handle)
+        except JsonRpcWriteTimeout:
+            self._teardown()
+            raise
         except JsonRpcTimeout:
             # The plugin may still be at work. A runtime that does not say
             # which call its ctx calls belong to could make them in the next
@@ -619,12 +622,20 @@ class PluginBridge:
 
     def _teardown(self) -> None:
         """Terminate the subprocess and release all handles."""
+        blocked = getattr(self._rpc, "write_blocked", False)
         if hasattr(self._rpc, "close"):
             self._rpc.close()
         if self._process is not None:
             try:
-                # The end of its input also ends a runtime a shell started.
-                self._process.stdin.close()
+                if not blocked:
+                    # The end of its input also ends a runtime a shell started.
+                    self._process.stdin.close()
+                elif os.name == "nt":
+                    # One that does not read never sees that end, and
+                    # terminate() reaches only the shell here.
+                    subprocess.run(
+                        ["taskkill", "/T", "/F", "/PID", str(self._process.pid)], capture_output=True, timeout=10
+                    )
             except Exception:
                 pass
             try:

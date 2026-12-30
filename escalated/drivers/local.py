@@ -199,6 +199,8 @@ class LocalDriver:
         """
         is_internal = data.get("is_internal_note", False)
         reply_type = Reply.Type.NOTE if is_internal else Reply.Type.REPLY
+        # The status replied to: on_saved may reopen the ticket.
+        status = ticket.status
 
         with transaction.atomic(using=router.db_for_write(Reply)):
             reply = Reply.objects.create(
@@ -218,10 +220,10 @@ class LocalDriver:
             is_requester = ticket.requester_content_type == ct and str(ticket.requester_object_id) == str(user.pk)
 
             if is_requester:
-                if ticket.status == Ticket.Status.WAITING_ON_CUSTOMER:
+                if status == Ticket.Status.WAITING_ON_CUSTOMER:
                     self.transition_status(ticket, user, Ticket.Status.WAITING_ON_AGENT)
             else:
-                if ticket.status in [
+                if status in [
                     Ticket.Status.OPEN,
                     Ticket.Status.IN_PROGRESS,
                     Ticket.Status.WAITING_ON_AGENT,
@@ -230,7 +232,7 @@ class LocalDriver:
                     self.transition_status(ticket, user, Ticket.Status.WAITING_ON_CUSTOMER)
         elif not is_internal and user is None:
             # Guest reply — treat like a customer reply
-            if ticket.status == Ticket.Status.WAITING_ON_CUSTOMER:
+            if status == Ticket.Status.WAITING_ON_CUSTOMER:
                 self.transition_status(ticket, None, Ticket.Status.OPEN)
 
         # Fire signals
