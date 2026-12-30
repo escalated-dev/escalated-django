@@ -9,6 +9,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.db import InterfaceError, OperationalError, router, transaction
 from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.translation import gettext as _
@@ -154,6 +155,10 @@ class InboundEmailService:
 
         Returns:
             InboundEmail record with processing result.
+
+        Raises OperationalError or InterfaceError when the database fails for
+        a moment. Nothing is recorded then, or, once the ticket or reply is
+        saved, a pending record that names it. The mail should be offered again.
         """
         fields = {
             "from_email": message.from_email,
@@ -171,6 +176,7 @@ class InboundEmailService:
             # worker that created the receipt processes the message.
             inbound, created = InboundEmail.objects.get_or_create(message_id=message.message_id, defaults=fields)
             if not created and not InboundEmailService._reclaim(inbound, fields):
+                InboundEmailService._finish_interrupted(inbound)
                 logger.info("Skipping duplicate inbound email (message_id=%s)", message.message_id)
                 return inbound
         else:
@@ -191,11 +197,20 @@ class InboundEmailService:
                 f"Inbound email processed: {message.from_email} -> "
                 f"ticket {ticket.reference}" + (f" (reply #{reply.pk})" if reply else " (new ticket)")
             )
+        except InboundEmailService.RETRYABLE:
+            # Without the record, the next delivery of this mail starts afresh.
+            InboundEmail.objects.filter(
+                pk=inbound.pk, status=InboundEmail.Status.PENDING, ticket__isnull=True, reply__isnull=True
+            ).delete()
+            raise
         except Exception as exc:
             inbound.mark_failed(str(exc))
             logger.error(f"Failed to process inbound email from {message.from_email}: {exc}")
 
         return inbound
+
+    # The database failed, not the message.
+    RETRYABLE = (OperationalError, InterfaceError)
 
     # How long a record may stay pending before a redelivery may take it over.
     STALE_PENDING_MINUTES = 10
@@ -218,6 +233,40 @@ class InboundEmailService:
         if claimed:
             inbound.refresh_from_db()
         return bool(claimed)
+
+    @staticmethod
+    def _finish_interrupted(inbound: InboundEmail) -> None:
+        """
+        Close a stale pending record whose ticket or reply was saved: doing the
+        work again would post it twice. Its attachments may be missing, so the
+        record says that.
+        """
+        stale_before = timezone.now() - timedelta(minutes=InboundEmailService.STALE_PENDING_MINUTES)
+        finished = InboundEmail.objects.filter(
+            pk=inbound.pk,
+            ticket__isnull=False,
+            status=InboundEmail.Status.PENDING,
+            updated_at__lt=stale_before,
+        ).update(
+            status=InboundEmail.Status.PROCESSED,
+            error_message="Processing was interrupted after the message was saved. Attachments may be missing.",
+            processed_at=timezone.now(),
+            updated_at=timezone.now(),
+        )
+        if finished:
+            logger.warning(f"Inbound email {inbound.pk} was interrupted; its attachments may be missing")
+            inbound.refresh_from_db()
+
+    @staticmethod
+    def _link(inbound: InboundEmail, ticket=None):
+        """An ``on_saved`` callback that names the new ticket, or reply on ``ticket``, on the record."""
+
+        def save(row):
+            inbound.ticket = ticket or row
+            inbound.reply = row if ticket else None
+            inbound.save(update_fields=["ticket", "reply", "updated_at"])
+
+        return save
 
     @staticmethod
     def record_unreadable(
@@ -262,7 +311,7 @@ class InboundEmailService:
         # header. Anything else becomes a new ticket, so no mail is lost.
         if ticket is not None and InboundEmailService._is_requester_sender(ticket, message.from_email):
             author = ticket.requester
-            reply = InboundEmailService._add_reply(driver, ticket, author, message)
+            reply = InboundEmailService._add_reply(driver, ticket, author, message, inbound)
 
             # Only an accepted reply reopens a resolved or closed ticket, as
             # reopen_on_reply.requester says (default: always, as before).
@@ -282,10 +331,7 @@ class InboundEmailService:
         # user who has no email address.
         sender = (message.from_email or "").strip()
         user = User.objects.filter(email__iexact=sender).first() if sender else None
-        ticket, reply = InboundEmailService._create_ticket(driver, user, message)
-        # Saved at once, so a retry after a crash does not open a second ticket.
-        inbound.ticket = ticket
-        inbound.save(update_fields=["ticket", "updated_at"])
+        ticket, reply = InboundEmailService._create_ticket(driver, user, message, inbound)
 
         # Handle attachments on the ticket
         InboundEmailService._handle_attachments(ticket, message.attachments)
@@ -454,6 +500,7 @@ class InboundEmailService:
                 "body": body,
                 "is_internal_note": is_note,
                 "metadata": {"source": "inbound_email", "message_id": message.message_id},
+                "on_saved": InboundEmailService._link(inbound, ticket),
             },
         )
         InboundEmailService._handle_attachments(reply, message.attachments)
@@ -733,7 +780,7 @@ class InboundEmailService:
         return None
 
     @staticmethod
-    def _add_reply(driver, ticket, user, message: InboundMessage):
+    def _add_reply(driver, ticket, user, message: InboundMessage, inbound: InboundEmail):
         """Add a reply to an existing ticket."""
         strip = inbound_email_settings.strip_quoted_requester_replies()
         body = InboundEmailService._get_sanitized_body(message, strip_quotes=strip) or "(empty email body)"
@@ -745,13 +792,14 @@ class InboundEmailService:
                 "source": "inbound_email",
                 "message_id": message.message_id,
             },
+            "on_saved": InboundEmailService._link(inbound, ticket),
         }
 
         reply = driver.add_reply(ticket, user, reply_data)
         return reply
 
     @staticmethod
-    def _create_ticket(driver, user, message: InboundMessage):
+    def _create_ticket(driver, user, message: InboundMessage, inbound: InboundEmail):
         """
         Create a new ticket from an inbound email.
 
@@ -774,6 +822,7 @@ class InboundEmailService:
                         "source": "inbound_email",
                         "message_id": message.message_id,
                     },
+                    "on_saved": InboundEmailService._link(inbound),
                 },
             )
         else:
@@ -806,7 +855,9 @@ class InboundEmailService:
                     },
                 }
             )
-            ticket = Ticket.objects.create(**attrs)
+            with transaction.atomic(using=router.db_for_write(Ticket)):
+                ticket = Ticket.objects.create(**attrs)
+                InboundEmailService._link(inbound)(ticket)
 
             # Fire the ticket_created signal manually for guest tickets
             # (the driver.create_ticket handles this for auth users)

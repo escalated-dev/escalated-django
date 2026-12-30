@@ -50,3 +50,7 @@ def test_the_head_and_code_are_dropped_but_a_tag_left_open_does_not_hide_the_mes
     assert sanitize(page) == "<p>Hi</p>"
     assert sanitize("<object><p>Hi</p>") == "<p>Hi</p>"
     assert sanitize("2 < 3 & 4 > 1") == "2 &lt; 3 &amp; 4 &gt; 1"
+
+
+def test_malformed_marked_sections_are_read_as_text():
+    assert sanitize("<p>Hi</p><![Example]><script>x</script>") == "<p>Hi</p>&lt;![Example]&gt;"

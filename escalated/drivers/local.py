@@ -1,7 +1,7 @@
 import logging
 
 from django.contrib.contenttypes.models import ContentType
-from django.db import transaction
+from django.db import router, transaction
 from django.utils import timezone
 
 from escalated.models import (
@@ -39,7 +39,7 @@ class LocalDriver:
 
     def create_ticket(self, user, data):
         """Create a new ticket in the local database."""
-        with transaction.atomic():
+        with transaction.atomic(using=router.db_for_write(Ticket)):
             ct = ContentType.objects.get_for_model(user)
             ticket = Ticket(
                 requester_content_type=ct,
@@ -68,6 +68,8 @@ class LocalDriver:
                 user,
                 {"subject": ticket.subject, "priority": ticket.priority},
             )
+            if data.get("on_saved"):
+                data["on_saved"](ticket)
 
         ticket_created.send(sender=Ticket, ticket=ticket, user=user)
         return ticket
@@ -187,18 +189,26 @@ class LocalDriver:
         return ticket
 
     def add_reply(self, ticket, user, data):
-        """Add a reply or internal note to a ticket."""
+        """
+        Add a reply or internal note to a ticket.
+
+        ``data["on_saved"]`` (here and in create_ticket) is called with the new
+        row in the transaction that saves it, before any signal.
+        """
         is_internal = data.get("is_internal_note", False)
         reply_type = Reply.Type.NOTE if is_internal else Reply.Type.REPLY
 
-        reply = Reply.objects.create(
-            ticket=ticket,
-            author=user,
-            body=data["body"],
-            is_internal_note=is_internal,
-            type=reply_type,
-            metadata=data.get("metadata"),
-        )
+        with transaction.atomic(using=router.db_for_write(Reply)):
+            reply = Reply.objects.create(
+                ticket=ticket,
+                author=user,
+                body=data["body"],
+                is_internal_note=is_internal,
+                type=reply_type,
+                metadata=data.get("metadata"),
+            )
+            if data.get("on_saved"):
+                data["on_saved"](reply)
 
         # Update ticket status based on who is replying
         if not is_internal and user is not None:

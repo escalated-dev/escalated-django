@@ -207,7 +207,7 @@ fire, delayed workflow actions never run and snoozed tickets never wake.
 `poll_imap` handles up to 50 unread messages per run (`--limit` changes that)
 and marks each one read after its outcome is saved in the inbound log. Mail that
 could not be handled because the connection or the database failed stays unread
-and is tried again on the next run.
+and is tried again on a later run, after 10 minutes if its ticket was already saved.
 
 For example, in a crontab (run from your project, with its virtualenv):
 

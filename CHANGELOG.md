@@ -23,16 +23,22 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- `poll_imap` marks a message read only after its outcome is saved, so mail is no longer lost when the database or connection fails. It handles up to 50 messages per run; `--limit` changes that. A message that cannot be read is logged as failed and does not hold up the rest.
+- `poll_imap` marks a message read only after its outcome is saved, so mail is no longer lost when the database or connection fails. It handles up to 50 messages per run; `--limit` changes that. A message that cannot be read is logged as failed and does not hold up the rest. A refusal by the server to mark mail read is reported.
+- An incoming message whose processing was interrupted is not posted twice. The inbound log says when its attachments may be missing.
 - A newsletter cannot be changed once sending has started, and a scheduled one is read again just before it is sent.
 - When two agents accept the same chat, only the first one gets it.
-- A reader's vote on a knowledge base article counts once.
+- A reader's vote on a knowledge base article counts once, and simultaneous votes all count.
+- Incoming HTML mail with malformed `<![...]>` sections is accepted. It was recorded as failed.
+- With roles and permissions on, applying a macro needs `macro.view`, `ticket.edit` and the permission of each action, as documented. It asked for `macro.manage`, which the Agent role does not have.
 
 ### Upgrading
 
 - This release adds no database migrations and no required settings.
 - Plugins that read the withheld headers need another way to identify the caller.
+- `ChatSessionService.assign_agent()` raises `ChatNotWaiting` when the chat is no longer waiting.
+- With roles and permissions on, custom statuses in the solved category need `ticket.close`.
 - SAML sign-ins that are in progress during the upgrade have to be started again.
+- Inbound mail webhooks answer 500 on a temporary database error, so the mail provider sends the message again. It was recorded as failed.
 - Keep the old key in `SECRET_KEY_FALLBACKS` when you change `SECRET_KEY`, so links in sent newsletters keep working. Links sent before this release work while the newsletter still contains their target.
 - Custom versions of the customer and guest ticket pages no longer receive staff-only fields such as metadata and SLA data.
 - With a large unread mailbox, `poll_imap` needs several runs.

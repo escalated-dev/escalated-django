@@ -21,11 +21,11 @@ class Command(BaseCommand):
         planner = NewsletterPlanner()
         due = Newsletter.objects.filter(status="scheduled", scheduled_at__lte=timezone.now())
         for pk in list(due.values_list("pk", flat=True)):
-            # Read again under a lock: an admin may be changing it.
+            # One conditional update, so two runs cannot both start it, and one
+            # an admin has just changed is read as it is now or left alone.
             with transaction.atomic(using=router.db_for_write(Newsletter)):
-                newsletter = due.select_for_update().filter(pk=pk).first()
-                if newsletter is not None:
-                    planner.plan(newsletter)
+                if due.filter(pk=pk).update(status="sending"):
+                    planner.plan(Newsletter.objects.get(pk=pk))
 
         NewsletterDispatcher().dispatch_batch()
         self.stdout.write(self.style.SUCCESS("Newsletter dispatch complete."))

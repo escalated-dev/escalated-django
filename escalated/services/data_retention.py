@@ -111,13 +111,21 @@ def _delete_attachments(queryset):
         batch = list(queryset.order_by("pk")[:_BATCH])
         if not batch:
             return deleted
+        ids = [a.pk for a in batch]
+        # Imported attachments can share a stored file; the last one takes it.
+        shared = set(
+            type(batch[0])
+            .objects.filter(file__in={a.file.name for a in batch if a.file})
+            .exclude(pk__in=ids)
+            .values_list("file", flat=True)
+        )
         for attachment in batch:
-            if attachment.file:
+            if attachment.file and attachment.file.name not in shared:
                 try:
                     attachment.file.delete(save=False)
                 except Exception:  # noqa: BLE001 - a missing file must not stop the purge
                     logger.warning("Could not delete stored file for attachment #%s", attachment.pk)
-        type(batch[0]).objects.filter(pk__in=[a.pk for a in batch]).delete()
+        type(batch[0]).objects.filter(pk__in=ids).delete()
         deleted += len(batch)
 
 

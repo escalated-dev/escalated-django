@@ -341,10 +341,11 @@ class SsoService:
             raise SsoValidationError(f"SAML refused: Destination [{root.get('Destination')}] is not [{acs}].")
 
         in_response_to, confirmation_until = self._bearer(assertion, acs, now, skew)
+        # The Response around the assertion may be unsigned, so it can only
+        # contradict the signed one, never stand in for it.
         outer = root.get("InResponseTo") if is_response else None
         if outer and outer != in_response_to:
             raise SsoValidationError("SAML refused: the Response and assertion answer different requests.")
-        in_response_to = in_response_to or outer
         if in_response_to:
             if not SsoMessageId.consume("saml_request", in_response_to):
                 raise SsoValidationError(f"SAML refused: InResponseTo [{in_response_to}] is not a pending request.")

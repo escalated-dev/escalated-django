@@ -4,6 +4,8 @@ import base64
 import html
 import json
 import re
+from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
 from django.core.management import call_command
@@ -163,6 +165,10 @@ def test_a_link_mailed_before_links_were_signed_still_works(client, delivery):
     old = html.escape(TARGET)
     assert click(client, delivery.tracking_token, old).status_code == 302
 
+    Contact.objects.all().delete()
+    assert click(client, delivery.tracking_token, old).status_code == 302
+    assert click(client, delivery.tracking_token, "https://other.example/").status_code == 400
+
     # A newer delivery's links are always signed.
     NewsletterDelivery.objects.filter(pk=delivery.pk).update(tracking_token="n" * 39)
     assert click(client, "n" * 39, old).status_code == 400
@@ -187,3 +193,18 @@ def test_planned_deliveries_get_signed_tokens(newsletter, target_list):
     NewsletterPlanner().plan(newsletter("draft"))
 
     assert len(NewsletterDelivery.objects.get().tracking_token) == 39
+
+
+def test_a_due_newsletter_another_run_has_started_is_not_started_again(newsletter):
+    due = timezone.now() - timedelta(minutes=1)
+    first, second = newsletter("scheduled", scheduled_at=due), newsletter("scheduled", scheduled_at=due)
+    started = []
+
+    def plan(self, nl):
+        started.append((nl.pk, nl.status))
+        Newsletter.objects.exclude(pk=nl.pk).update(status="sending")
+
+    with patch.object(NewsletterPlanner, "plan", plan):
+        call_command("dispatch_newsletters")
+
+    assert started in ([(first.pk, "sending")], [(second.pk, "sending")])

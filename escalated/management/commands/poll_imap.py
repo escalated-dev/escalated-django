@@ -88,7 +88,7 @@ class Command(BaseCommand):
                 failed += 1
             # Read once there is a record of the outcome, a failed one
             # included. One still pending is offered again later.
-            return inbound is not None and (inbound.status != "pending" or inbound.ticket_id is not None)
+            return inbound is not None and inbound.status != "pending"
 
         try:
             count = IMAPAdapter().poll(handle, self.limit)
@@ -116,6 +116,10 @@ class Command(BaseCommand):
             if message is None:
                 raise error or ValueError("Unreadable message.")
             inbound = service.process(message, adapter_name="imap")
+        except service.RETRYABLE as exc:
+            logger.error(f"Database error on IMAP message ({mailbox_id}), it stays unread: {exc}")
+            self.stdout.write(self.style.ERROR(f"  Left unread: {mailbox_id} ({exc})"))
+            return None
         except Exception as exc:  # noqa: BLE001 - one message must not stop the others
             logger.error(f"Failed to process IMAP message ({mailbox_id}): {exc}")
             self.stdout.write(self.style.ERROR(f"  Failed: {mailbox_id} ({exc})"))

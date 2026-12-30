@@ -229,12 +229,15 @@ def post_acs(client, xml):
     return client.post("/support/sso/saml/acs/", {"SAMLResponse": base64.b64encode(xml.encode()).decode()})
 
 
-def test_saml_signs_in_the_matched_user(client, saml, alice):
+def test_saml_signs_in_the_matched_user(client, saml, settings, alice):
     request_id = start(client)
     # The IdP's cross-site POST carries no session cookie.
-    res = post_acs(Client(), response(sign(assertion(request_id)), request_id))
+    poster = Client()
+    res = post_acs(poster, response(sign(assertion(request_id)), request_id))
     assert res.status_code == 302
-    assert not res.cookies
+    # CSRF middleware may set its cookies; the session is what signs in.
+    assert settings.SESSION_COOKIE_NAME not in res.cookies
+    assert signed_in(poster) is None
     assert "alice" not in res["Location"]
     assert signed_in(client) is None
 
@@ -316,6 +319,12 @@ def test_saml_refuses(client, saml, why):
         configure(**overrides)
     res = post_acs(client, build(request_id))
     assert refused(res), res.content
+    assert signed_in(client) is None
+
+
+def test_saml_refuses_a_request_id_that_stands_only_on_the_response(client, saml, settings, alice):
+    turn_on(settings, allow_idp_initiated=True)
+    assert refused(post_acs(client, response(sign(assertion(None)), start(client))))
     assert signed_in(client) is None
 
 

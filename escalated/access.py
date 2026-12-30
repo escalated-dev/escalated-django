@@ -261,7 +261,14 @@ def mapped_permissions(url_name: str) -> list[str] | None:
 
 
 def _closing(status) -> list[str]:
-    return ["ticket.close"] if str(status or "") in CLOSING_STATUSES else []
+    from escalated.models import TicketStatus
+
+    slug = str(status or "")
+    closing = slug in CLOSING_STATUSES or (
+        # A custom status in the solved category closes a ticket too.
+        slug and TicketStatus.objects.filter(slug=slug, category="solved").exists()
+    )
+    return ["ticket.close"] if closing else []
 
 
 def macro_action_permissions(action_type: str, value) -> list[str]:
@@ -303,7 +310,8 @@ def required_for(url_name: str, data: dict, method: str = "GET") -> list[str] | 
     required = mapped_permissions(url_name)
     if required is None:
         return None
-    if method.upper() not in ("GET", "HEAD", "OPTIONS"):
+    # Applying a macro is a write, but not to the macro.
+    if method.upper() not in ("GET", "HEAD", "OPTIONS") and not fnmatchcase(url_name, "*ticket*_macro"):
         required = [
             f"{slug[: -len('.view')]}.manage"
             if slug.endswith(".view") and slug[: -len(".view")] in MANAGED_GROUPS

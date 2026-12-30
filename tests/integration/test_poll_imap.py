@@ -1,15 +1,16 @@
 import imaplib
 from datetime import timedelta
 from io import StringIO
+from unittest.mock import patch
 
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import DatabaseError
+from django.db import OperationalError
 from django.utils import timezone
 
 from escalated.mail.adapters.imap import IMAPAdapter
-from escalated.models import InboundEmail, Ticket
+from escalated.models import InboundEmail, Reply, Ticket
 from escalated.services.inbound_email_service import InboundEmailService
 
 pytestmark = pytest.mark.django_db
@@ -30,6 +31,7 @@ class FakeMailbox:
         self.seen = []
         self.fetched = []
         self.drop_connection_at = None
+        self.read_only = False
 
     def select(self, mailbox):
         return "OK", [b"1"]
@@ -41,6 +43,8 @@ class FakeMailbox:
         if command == "SEARCH":
             return "OK", [b" ".join(uid for uid in self.messages if uid not in self.seen)]
         if command == "STORE":
+            if self.read_only:
+                return "NO", [b"read-only"]
             self.seen.append(args[0])
             return "OK", [None]
         uid, what = args
@@ -96,7 +100,7 @@ def test_each_message_is_marked_read_after_its_outcome_is_saved(mailbox, monkeyp
 
 def test_mail_stays_unread_when_nothing_can_be_recorded(mailbox, monkeypatch):
     def broken(*args, **kwargs):
-        raise DatabaseError("database is down")
+        raise OperationalError("database is down")
 
     monkeypatch.setattr(InboundEmailService, "process", staticmethod(broken))
     monkeypatch.setattr(InboundEmailService, "record_unreadable", staticmethod(broken))
@@ -163,3 +167,62 @@ def test_a_message_left_pending_is_taken_over_later(mailbox):
     assert mailbox.seen == [b"1"]
     assert record.status == "processed"
     assert Ticket.objects.count() == 1
+
+
+def make_stale():
+    InboundEmail.objects.update(updated_at=timezone.now() - timedelta(minutes=11))
+
+
+def test_a_database_error_leaves_the_mail_unread_and_records_nothing(mailbox):
+    with patch.object(InboundEmailService, "_find_ticket", side_effect=OperationalError("locked")):
+        poll(limit=1)
+    assert mailbox.seen == []
+    assert not InboundEmail.objects.exists()
+
+    poll(limit=1)
+    assert mailbox.seen == [b"1"]
+    assert Ticket.objects.count() == 1
+
+
+@pytest.mark.parametrize("is_reply", [False, True])
+def test_work_saved_before_a_crash_is_not_done_twice(mailbox, is_reply):
+    subject = "First"
+    if is_reply:
+        ticket = Ticket.objects.create(subject="T", description="D", guest_email="jane@example.com")
+        subject = f"Re: [{ticket.reference}]"
+    mailbox.messages = {b"1": mail(subject, "<1@x>")}
+
+    class Killed(BaseException):
+        pass
+
+    with patch.object(InboundEmailService, "_handle_attachments", side_effect=Killed), pytest.raises(Killed):
+        poll()
+    record = InboundEmail.objects.get()
+    assert (record.status, record.ticket_id is None, record.reply_id is None) == ("pending", False, not is_reply)
+
+    poll()
+    assert mailbox.seen == []  # Its worker may still be at it.
+
+    make_stale()
+    poll()
+    record.refresh_from_db()
+    assert mailbox.seen == [b"1"]
+    assert record.status == "processed"
+    assert "Attachments may be missing" in record.error_message
+    assert (Ticket.objects.count(), Reply.objects.count()) == (1, int(is_reply))
+
+
+def test_the_ticket_and_its_record_are_saved_together(mailbox):
+    with patch.object(InboundEmailService, "_link", return_value=lambda row: 1 / 0):
+        poll(limit=1)
+
+    assert not Ticket.objects.exists()
+    assert InboundEmail.objects.get().status == "failed"
+
+
+def test_a_server_that_does_not_mark_mail_read_is_reported(mailbox):
+    mailbox.read_only = True
+    output = poll()
+
+    assert "did not mark 3 message(s) read" in output
+    assert Ticket.objects.count() == 3

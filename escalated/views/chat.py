@@ -164,7 +164,6 @@ def transfer_chat(request, session_id):
             to_agent = User.objects.get(pk=agent_id)
         except (User.DoesNotExist, ValueError, TypeError):
             return JsonResponse({"error": "Target agent not found"}, status=404)
-        ensure_assignable(to_agent, session.ticket)
 
     to_department = None
     if department_id:
@@ -172,6 +171,9 @@ def transfer_chat(request, session_id):
             to_department = Department.objects.get(pk=department_id)
         except (Department.DoesNotExist, ValueError, TypeError):
             return JsonResponse({"error": "Target department not found"}, status=404)
+
+    if to_agent is not None:
+        ensure_assignable(to_agent, session.ticket, to_department.pk if to_department else None)
 
     service = ChatSessionService()
     session = service.transfer_chat(session, from_agent=request.user, to_agent=to_agent, to_department=to_department)

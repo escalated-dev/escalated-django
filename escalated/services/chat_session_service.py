@@ -1,7 +1,7 @@
 import contextlib
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import router, transaction
 from django.utils import timezone
 
 from escalated import chat_tokens
@@ -79,7 +79,7 @@ class ChatSessionService:
             raise ValidationError("The agent cannot access this ticket.")
 
         ticket = session.ticket
-        with transaction.atomic():
+        with transaction.atomic(using=router.db_for_write(Ticket)):
             # One statement, so of two agents accepting at once only one matches.
             taken = ChatSession.objects.filter(pk=session.pk, status=ChatSession.Status.WAITING).update(
                 agent=agent, status=ChatSession.Status.ACTIVE, updated_at=timezone.now()
@@ -138,7 +138,9 @@ class ChatSessionService:
 
         if to_agent is None and to_department is None:
             raise ValidationError("Provide an agent or a department.")
-        if to_agent is not None and not allows_ticket(to_agent, session.ticket):
+        if to_agent is not None and not allows_ticket(
+            to_agent, session.ticket, to_department.pk if to_department is not None else None
+        ):
             raise ValidationError("The agent cannot access this ticket.")
 
         ticket = session.ticket
@@ -146,18 +148,14 @@ class ChatSessionService:
         if to_department is not None:
             ticket.department = to_department
             ticket_fields.append("department")
-        if to_agent is not None:
-            session.agent = to_agent
-            ticket.assigned_to = to_agent
-            session.save(update_fields=["agent", "updated_at"])
-            ticket_fields.append("assigned_to")
-        else:
-            session.agent = None
+        ticket_fields.append("assigned_to")
+        session.agent = to_agent
+        ticket.assigned_to = to_agent
+        if to_agent is None:
             session.status = ChatSession.Status.WAITING
-            ticket.assigned_to = None
+        with transaction.atomic(using=router.db_for_write(Ticket)):
             session.save(update_fields=["agent", "status", "updated_at"])
-            ticket_fields.append("assigned_to")
-        ticket.save(update_fields=ticket_fields)
+            ticket.save(update_fields=ticket_fields)
 
         chat_transferred.send(
             sender=ChatSession,

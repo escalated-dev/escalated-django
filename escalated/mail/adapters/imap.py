@@ -102,7 +102,8 @@ class IMAPAdapter(BaseAdapter):
         read is passed as None with the error. ``mailbox_id`` names the message
         in the mailbox.
 
-        A lost connection raises and leaves the remaining messages unread.
+        A lost connection raises and leaves the remaining messages unread. A
+        server that refuses to mark messages read raises after the last one.
 
         Args:
             limit: Most messages to hand over; None for all.
@@ -130,6 +131,7 @@ class IMAPAdapter(BaseAdapter):
             uids = found[0].split()
             logger.info(f"Found {len(uids)} unread message(s) in IMAP mailbox")
 
+            refused = []
             for uid in uids[:limit]:
                 number = uid.decode("ascii", "replace")
                 mailbox_id = f"IMAP UID {number}" + (f", UIDVALIDITY {validity}" if validity else "")
@@ -151,8 +153,12 @@ class IMAPAdapter(BaseAdapter):
                     error = exc
 
                 if handle(message, error, mailbox_id):
-                    conn.uid("STORE", uid, "+FLAGS", "(\\Seen)")
+                    status, answer = conn.uid("STORE", uid, "+FLAGS", "(\\Seen)")
+                    if status != "OK":
+                        refused.append(f"{number}: {answer}")
 
+            if refused:
+                raise imaplib.IMAP4.error(f"The server did not mark {len(refused)} message(s) read ({refused[0]})")
             return len(uids)
         finally:
             try:

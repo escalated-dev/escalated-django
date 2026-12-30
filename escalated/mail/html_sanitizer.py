@@ -180,6 +180,12 @@ class _Writer(HTMLParser):
 def sanitize(html: str, tags=TAGS) -> str:
     if not html.strip():
         return html
-    writer = _Writer(tags)
-    writer.feed(html)
-    return writer.result()
+    # HTMLParser raises on some malformed "<![...]>" sections: show them as text.
+    for candidate in (html, html.replace("<![", "&lt;![")):
+        writer = _Writer(tags)
+        try:
+            writer.feed(candidate)
+            return writer.result()
+        except AssertionError:
+            continue
+    return escape(html)

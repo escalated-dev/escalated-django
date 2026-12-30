@@ -166,3 +166,12 @@ def test_access(client, user, kb):
     EscalatedSetting.set("knowledge_base_enabled", "0")
     client.force_login(user)
     assert client.get(index, HTTP_X_INERTIA="true").status_code == 404
+
+
+@pytest.mark.django_db
+def test_simultaneous_votes_all_count(kb):
+    first, second = Article.objects.get(slug="refunds"), Article.objects.get(slug="refunds")
+    first.mark_helpful()
+    second.mark_helpful()
+
+    assert second.helpful_count == 2

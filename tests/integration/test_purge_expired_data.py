@@ -5,6 +5,7 @@ alone: hosts that already schedule this command for its token and delivery
 cleanup must not start losing tickets on upgrade.
 """
 
+import os
 from datetime import timedelta
 from io import StringIO
 
@@ -129,6 +130,19 @@ class TestRetentionPurge:
         assert not InboundEmail.objects.filter(pk=without_id.pk).exists()
         other.refresh_from_db()
         assert other.body_text == "Private words"
+
+    def test_a_file_another_attachment_uses_is_kept(self, media_root):
+        EscalatedSetting.set("retention_attachments", "1_year")
+        old, kept = make_attachment(days_ago=400, content=b"data"), make_attachment(days_ago=1)
+        type(kept).objects.filter(pk=kept.pk).update(file=old.file.name)
+        path = old.file.path
+
+        purge()
+        assert os.path.exists(path)
+
+        type(kept).objects.filter(pk=kept.pk).update(created_at=old.created_at - timedelta(days=400))
+        purge()
+        assert not os.path.exists(path)
 
     def test_old_attachments_are_deleted_with_their_files(self, media_root):
         EscalatedSetting.set("retention_attachments", "1_year")

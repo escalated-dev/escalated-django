@@ -74,9 +74,10 @@ class NewsletterRenderer:
 
         delivery = NewsletterDelivery.objects.filter(tracking_token=token).first()
         newsletter = Newsletter.objects.filter(pk=delivery.newsletter_id).first() if delivery else None
-        contact = Contact.objects.filter(pk=delivery.contact_id).first() if delivery else None
-        if newsletter is None or contact is None:
+        if newsletter is None:
             return False
+        # Links without merge fields can still be checked once the contact is gone.
+        contact = Contact.objects.filter(pk=delivery.contact_id).first() or Contact()
         template = NewsletterTemplate.objects.filter(pk=newsletter.template_id).first()
         if template is not None and not newsletter.body_markdown:
             if template.updated_at > (delivery.sent_at or delivery.created_at):

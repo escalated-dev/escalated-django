@@ -1844,13 +1844,16 @@ class Article(models.Model):
 
     def mark_helpful(self):
         """Increment the helpful count by one."""
-        self.helpful_count += 1
-        self.save(update_fields=["helpful_count", "updated_at"])
+        self._count_vote("helpful_count")
 
     def mark_not_helpful(self):
         """Increment the not-helpful count by one."""
-        self.not_helpful_count += 1
-        self.save(update_fields=["not_helpful_count", "updated_at"])
+        self._count_vote("not_helpful_count")
+
+    def _count_vote(self, field):
+        # Added up in the database, so simultaneous votes all count.
+        type(self).objects.filter(pk=self.pk).update(**{field: models.F(field) + 1, "updated_at": timezone.now()})
+        self.refresh_from_db(fields=[field, "updated_at"])
 
 
 # ---------------------------------------------------------------------------
