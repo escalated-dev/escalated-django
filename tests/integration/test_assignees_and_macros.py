@@ -87,7 +87,7 @@ def test_a_macro_cannot_assign_to_a_customer(client, agent, customer):
 @pytest.mark.parametrize(
     ("action", "slug"),
     [
-        ({"type": "assign", "value": 1}, "ticket.assign"),
+        ({"type": "assign"}, "ticket.assign"),
         ({"type": "status", "value": "closed"}, "ticket.close"),
         ({"type": "set_status", "value": "resolved"}, "ticket.close"),
         ({"type": "status", "value": "done"}, "ticket.close"),
@@ -103,7 +103,7 @@ def test_a_macro_needs_the_permission_of_each_action(client, settings, agent, ac
     role.permissions.set(Permission.objects.filter(slug__in=["ticket.view", "ticket.edit", "macro.view"]))
     role.users.add(agent)
     ticket = TicketFactory(status=Ticket.Status.OPEN, priority="low")
-    macro = macro_by(agent, {"type": "priority", "value": "high"}, action)
+    macro = macro_by(agent, {"type": "priority", "value": "high"}, {"value": agent.pk, **action})
     client.force_login(agent)
     url = reverse("escalated:agent_ticket_macro", args=[ticket.pk])
 
