@@ -97,8 +97,10 @@ class TwoFactorService:
             for index, candidate in enumerate(codes):
                 if hmac.compare_digest(str(candidate).upper().encode(), given.encode()):
                     codes.pop(index)
-                    updated = TwoFactor.objects.using(db).filter(pk=stored.pk).update(
-                        recovery_codes=codes, updated_at=timezone.now()
+                    updated = (
+                        TwoFactor.objects.using(db)
+                        .filter(pk=stored.pk)
+                        .update(recovery_codes=codes, updated_at=timezone.now())
                     )
                     if updated != 1:
                         return False
