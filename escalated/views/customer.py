@@ -10,7 +10,7 @@ from escalated.models import Department, SatisfactionRating, Ticket
 from escalated.permissions import can_close_ticket, can_reply_ticket, can_view_ticket
 from escalated.rendering import paginated, render_page
 from escalated.request_data import request_data
-from escalated.serializers import DepartmentSerializer, TicketSerializer
+from escalated.serializers import CustomerTicketSerializer, DepartmentSerializer
 from escalated.services.ticket_service import TicketService
 
 
@@ -43,7 +43,7 @@ def ticket_list(request):
         request,
         "Escalated/Customer/Index",
         props={
-            "tickets": paginated(request, page, TicketSerializer.serialize_list(page.object_list)),
+            "tickets": paginated(request, page, [CustomerTicketSerializer.list_item(t) for t in page.object_list]),
             "filters": {
                 "status": status,
                 "search": search,
@@ -137,14 +137,15 @@ def ticket_show(request, ticket_id):
     # Filter out internal notes for customers
     replies = ticket.replies.filter(is_deleted=False, is_internal_note=False)
 
-    from escalated.serializers import AttachmentSerializer, ReplySerializer, SatisfactionRatingSerializer
+    from escalated.serializers import AttachmentSerializer
 
-    serialized_replies = ReplySerializer.serialize_list(replies)
+    serialized_replies = CustomerTicketSerializer.replies(ticket, replies)
     # Customer/Show reads the thread and rating from the ticket itself.
-    ticket_data = TicketSerializer.serialize(ticket)
+    ticket_data = CustomerTicketSerializer.serialize(ticket)
     ticket_data["replies"] = serialized_replies
     try:
-        ticket_data["satisfaction_rating"] = SatisfactionRatingSerializer.serialize(ticket.satisfaction_rating)
+        rating = ticket.satisfaction_rating
+        ticket_data["satisfaction_rating"] = {"rating": rating.rating, "comment": rating.comment}
     except SatisfactionRating.DoesNotExist:
         ticket_data["satisfaction_rating"] = None
 

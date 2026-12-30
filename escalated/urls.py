@@ -678,6 +678,7 @@ urlpatterns += [
     django_path("sso/login/", sso.login_view, name="sso_login"),
     django_path("sso/saml/metadata/", sso.saml_metadata, name="sso_saml_metadata"),
     django_path("sso/saml/acs/", sso.saml_acs, name="sso_saml_acs"),
+    django_path("sso/complete/", sso.complete, name="sso_complete"),
     django_path("sso/oauth/callback/", sso.oauth_callback, name="sso_oauth_callback"),
     django_path("sso/jwt/callback/", sso.jwt_callback, name="sso_jwt_callback"),
 ]

@@ -3,16 +3,18 @@ import logging
 import os
 import re
 import secrets
+from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.template.loader import render_to_string
+from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from escalated.conf import get_setting
-from escalated.mail import quoted_reply, sender_authentication
+from escalated.mail import html_sanitizer, quoted_reply, sender_authentication
 from escalated.mail.inbound_message import InboundMessage
 from escalated.mail.message_id_util import (
     is_agent_reply_to,
@@ -74,40 +76,7 @@ class InboundEmailService:
     # First line that turns an agent's emailed reply into an internal note.
     NOTE_COMMAND = "#note"
 
-    ALLOWED_TAGS = {
-        "p",
-        "br",
-        "b",
-        "strong",
-        "i",
-        "em",
-        "u",
-        "a",
-        "ul",
-        "ol",
-        "li",
-        "h1",
-        "h2",
-        "h3",
-        "h4",
-        "h5",
-        "h6",
-        "blockquote",
-        "pre",
-        "code",
-        "table",
-        "thead",
-        "tbody",
-        "tr",
-        "th",
-        "td",
-        "img",
-        "hr",
-        "div",
-        "span",
-        "sub",
-        "sup",
-    }
+    ALLOWED_TAGS = html_sanitizer.TAGS
 
     BLOCKED_EXTENSIONS = {
         "exe",
@@ -155,55 +124,10 @@ class InboundEmailService:
 
     @staticmethod
     def _sanitize_html(html: str | None) -> str | None:
-        """Sanitize HTML to remove dangerous tags, event handlers, and protocols."""
+        """Reduce HTML to ordinary formatting (:mod:`escalated.mail.html_sanitizer`)."""
         if not html or not html.strip():
             return html
-
-        allowed = InboundEmailService.ALLOWED_TAGS
-
-        def replace_tag(match):
-            tag_name = match.group(1).strip().split()[0].lower().lstrip("/")
-            if tag_name in allowed:
-                return match.group(0)
-            return ""
-
-        clean = re.sub(r"<(/?\s*[a-zA-Z][a-zA-Z0-9]*(?:\s[^>]*)?)>", replace_tag, html)
-
-        # Remove event handler attributes
-        clean = re.sub(r'\s+on\w+\s*=\s*["\'][^"\']*["\']', "", clean, flags=re.IGNORECASE)
-        clean = re.sub(r"\s+on\w+\s*=\s*\S+", "", clean, flags=re.IGNORECASE)
-
-        # Remove javascript: protocol
-        clean = re.sub(
-            r'\b(href|src|action)\s*=\s*["\']?\s*javascript\s*:',
-            r'\1="',
-            clean,
-            flags=re.IGNORECASE,
-        )
-
-        # Remove data: URLs except data:image
-        clean = re.sub(
-            r'\b(href|src|action)\s*=\s*["\']?\s*data\s*:(?!image/)',
-            r'\1="',
-            clean,
-            flags=re.IGNORECASE,
-        )
-
-        # Remove style with expression()
-        clean = re.sub(
-            r'style\s*=\s*["\'][^"\']*expression\s*\([^"\']*["\']',
-            "",
-            clean,
-            flags=re.IGNORECASE,
-        )
-        clean = re.sub(
-            r'style\s*=\s*["\'][^"\']*url\s*\(\s*["\']?\s*javascript:[^"\']*["\']',
-            "",
-            clean,
-            flags=re.IGNORECASE,
-        )
-
-        return clean
+        return html_sanitizer.sanitize(html, InboundEmailService.ALLOWED_TAGS)
 
     @staticmethod
     def _get_sanitized_body(message, strip_quotes: bool = False) -> str:
@@ -246,7 +170,7 @@ class InboundEmailService:
             # The unique constraint resolves simultaneous arrivals. Only the
             # worker that created the receipt processes the message.
             inbound, created = InboundEmail.objects.get_or_create(message_id=message.message_id, defaults=fields)
-            if not created:
+            if not created and not InboundEmailService._reclaim(inbound, fields):
                 logger.info("Skipping duplicate inbound email (message_id=%s)", message.message_id)
                 return inbound
         else:
@@ -272,6 +196,52 @@ class InboundEmailService:
             logger.error(f"Failed to process inbound email from {message.from_email}: {exc}")
 
         return inbound
+
+    # How long a record may stay pending before a redelivery may take it over.
+    STALE_PENDING_MINUTES = 10
+
+    @staticmethod
+    def _reclaim(inbound: InboundEmail, fields: dict) -> bool:
+        """
+        Claim a record left pending for longer than STALE_PENDING_MINUTES, whose
+        worker most likely died, for another attempt. One that already has a
+        ticket is never claimed. The conditions are part of the update, so
+        concurrent retries cannot both claim it.
+        """
+        stale_before = timezone.now() - timedelta(minutes=InboundEmailService.STALE_PENDING_MINUTES)
+        claimed = InboundEmail.objects.filter(
+            pk=inbound.pk,
+            ticket__isnull=True,
+            status=InboundEmail.Status.PENDING,
+            updated_at__lt=stale_before,
+        ).update(**fields, updated_at=timezone.now())
+        if claimed:
+            inbound.refresh_from_db()
+        return bool(claimed)
+
+    @staticmethod
+    def record_unreadable(
+        adapter_name: str, error: Exception, message: InboundMessage | None = None, mailbox_id: str | None = None
+    ) -> InboundEmail:
+        """
+        Record a message that could not be read or logged, so a poller can
+        count it as handled. Holds only what fits in any database; the message
+        itself stays in the mailbox, where ``mailbox_id`` names it.
+        """
+
+        def text(value, length):
+            clean = str(value or "").replace("\0", "").encode("utf-8", "replace").decode("utf-8")
+            return clean[:length]
+
+        return InboundEmail.objects.create(
+            from_email=text(getattr(message, "from_email", ""), 250),
+            to_email=text(getattr(message, "to_email", ""), 250),
+            subject=text(getattr(message, "subject", ""), 200),
+            status=InboundEmail.Status.FAILED,
+            error_message=text(f"{mailbox_id}: {error}" if mailbox_id else error, 1000),
+            adapter=adapter_name,
+            processed_at=timezone.now(),
+        )
 
     @staticmethod
     def _process_message(message: InboundMessage, inbound: InboundEmail):
@@ -308,8 +278,14 @@ class InboundEmailService:
 
         # New ticket. Resolve the sender as a registered user first.
         User = get_user_model()
-        user = User.objects.filter(email__iexact=message.from_email).first()
+        # Without an identified sender nobody may be matched, least of all a
+        # user who has no email address.
+        sender = (message.from_email or "").strip()
+        user = User.objects.filter(email__iexact=sender).first() if sender else None
         ticket, reply = InboundEmailService._create_ticket(driver, user, message)
+        # Saved at once, so a retry after a crash does not open a second ticket.
+        inbound.ticket = ticket
+        inbound.save(update_fields=["ticket", "updated_at"])
 
         # Handle attachments on the ticket
         InboundEmailService._handle_attachments(ticket, message.attachments)
@@ -808,13 +784,16 @@ class InboundEmailService:
 
             guest_token = secrets.token_hex(32)
             # Dedupe inbound senders into a Contact so repeat emails land
-            # on one identity (Pattern B).
-            contact = Contact.find_or_create_by_email(message.from_email, message.from_name)
+            # on one identity (Pattern B). A sender nobody identified has none,
+            # and the shared guest account must not stand in for them either.
+            sender = (message.from_email or "").strip()
+            contact = Contact.find_or_create_by_email(sender, message.from_name) if sender else None
+            guest_policy = _apply_guest_policy if sender else dict
 
-            attrs = _apply_guest_policy(
+            attrs = guest_policy(
                 {
-                    "guest_name": message.from_name or message.from_email,
-                    "guest_email": message.from_email,
+                    "guest_name": message.from_name or sender or "Unknown sender",
+                    "guest_email": sender or None,
                     "guest_token": guest_token,
                     "subject": subject,
                     "description": body,

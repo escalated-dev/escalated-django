@@ -8,6 +8,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.core.mail import EmailMultiAlternatives
 from django.core.paginator import Paginator
+from django.db import router, transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.views.decorators.http import require_http_methods
@@ -227,8 +228,8 @@ def edit(request, newsletter_id: int):
     if denied := guard_manage(request):
         return denied
     nl = get_object_or_404(Newsletter, pk=newsletter_id)
-    if nl.status not in ("draft", "scheduled"):
-        return abort_422("Only drafts and scheduled newsletters can be edited")
+    if refused := _not_editable(nl):
+        return refused
     return render_page(
         request,
         "Escalated/Admin/Newsletters/Edit",
@@ -236,10 +237,18 @@ def edit(request, newsletter_id: int):
     )
 
 
+def _not_editable(nl):
+    if nl.status in ("draft", "scheduled"):
+        return None
+    return abort_422("Only drafts and scheduled newsletters can be edited")
+
+
 def update(request, newsletter_id: int):
     if denied := guard_manage(request):
         return denied
     nl = get_object_or_404(Newsletter, pk=newsletter_id)
+    if refused := _not_editable(nl):
+        return refused
     data = _parse_body(request)
     try:
         validated = validate_campaign_form(data)
@@ -249,14 +258,22 @@ def update(request, newsletter_id: int):
             "Escalated/Admin/Newsletters/Edit",
             {**compose_props(), "newsletter": serialize_newsletter(nl), "errors": e.message_dict},
         )
-    if validated["status"] in ("scheduled", "sending"):
-        if denied := guard_send(request):
-            return denied
-    for field, value in validated.items():
-        setattr(nl, field, value)
-    nl.save()
-    if validated["status"] == "sending":
-        NewsletterPlanner().plan(nl)
+    # Checked again on the locked row: it may have been scheduled or started
+    # sending since it was loaded.
+    with transaction.atomic(using=router.db_for_write(Newsletter)):
+        nl = get_object_or_404(Newsletter.objects.select_for_update(), pk=newsletter_id)
+        if refused := _not_editable(nl):
+            return refused
+        # A scheduled newsletter goes out as it stands, so changing one is as
+        # good as sending it.
+        if nl.status != "draft" or validated["status"] in ("scheduled", "sending"):
+            if denied := guard_send(request):
+                return denied
+        for field, value in validated.items():
+            setattr(nl, field, value)
+        nl.save()
+        if validated["status"] == "sending":
+            NewsletterPlanner().plan(nl)
     return redirect("escalated:admin_newsletters_show", newsletter_id=nl.id)
 
 

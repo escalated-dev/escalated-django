@@ -125,3 +125,10 @@ class TestExportService:
         for dim in ["department", "channel", "type"]:
             result = self.service.export_cohort_json(dim)
             assert isinstance(result, str)
+
+
+def test_csv_cells_that_look_like_formulas_are_text():
+    csv = ExportService(timezone.now(), timezone.now())._generate_csv(
+        [{"name": "=HYPERLINK(1)", "tag": "@x", "change": -4, "note": "a,b"}]
+    )
+    assert csv == "name,tag,change,note\r\n'=HYPERLINK(1),'@x,-4,\"a,b\"\r\n"

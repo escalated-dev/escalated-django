@@ -412,6 +412,7 @@ class TestAgentChatViews:
     def test_transfer_chat(self, client):
         agent = self._login_agent(client)
         agent2 = UserFactory(username="transfer_target")
+        DepartmentFactory().agents.add(agent2)
 
         session_service = ChatSessionService()
         _, session = session_service.start_chat(name="Transfer", email="t@e.com")

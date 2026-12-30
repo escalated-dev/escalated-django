@@ -52,6 +52,17 @@ def shared_features() -> dict:
 
 CLOSING_STATUSES = {"resolved", "closed", "reopened"}
 
+# What each macro action needs, as on its own route.
+MACRO_ACTIONS = {
+    "status": ["ticket.edit"],
+    "priority": ["ticket.edit"],
+    "assign": ["ticket.assign"],
+    "tags": ["ticket.edit"],
+    "department": ["ticket.edit"],
+    "reply": ["reply.create"],
+    "note": ["reply.create_internal"],
+}
+
 BULK_ACTIONS = {
     "status": ["ticket.edit"],
     "priority": ["ticket.edit"],
@@ -253,6 +264,10 @@ def _closing(status) -> list[str]:
     return ["ticket.close"] if str(status or "") in CLOSING_STATUSES else []
 
 
+def macro_action_permissions(action_type: str, value) -> list[str]:
+    return MACRO_ACTIONS.get(action_type, []) + (_closing(value) if action_type == "status" else [])
+
+
 # Groups with a separate ``.manage`` permission: a write to a URL whose map
 # entry is the group's ``.view`` (a screen that shows a form and saves it under
 # one name) needs ``.manage``.
@@ -375,7 +390,7 @@ def _wants_json(request) -> bool:
     )
 
 
-def _forbidden(request, message: str):
+def forbidden(request, message: str):
     if _wants_json(request) or getattr(request, "api_token", None) is not None:
         return JsonResponse({"message": message}, status=403)
     return HttpResponseForbidden(message)
@@ -387,11 +402,11 @@ def enforce_route_permissions(request, url_name: str):
         return None
     required = required_for(url_name, _request_data(request), request.method)
     if required is None:
-        return _forbidden(request, "This route has no permission mapping.")
+        return forbidden(request, "This route has no permission mapping.")
     granted = set(user_permissions(request.user))
     for slug in required:
         if slug not in granted:
-            return _forbidden(request, f"You do not have the required permission: {slug}")
+            return forbidden(request, f"You do not have the required permission: {slug}")
     return None
 
 

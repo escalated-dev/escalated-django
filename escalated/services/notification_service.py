@@ -3,13 +3,12 @@ import hmac
 import json
 import logging
 
-import requests
 from django.conf import settings
 from django.template.loader import render_to_string
 from django.utils.translation import gettext as _
 
 from escalated.conf import get_setting
-from escalated.outbound_security import UnsafeOutboundUrl, validate_outbound_webhook_url
+from escalated.outbound_security import UnsafeOutboundUrl, post_webhook
 
 logger = logging.getLogger("escalated")
 
@@ -449,13 +448,11 @@ class NotificationService:
                 ).hexdigest()
                 headers["X-Escalated-Signature"] = signature
 
-            validate_outbound_webhook_url(webhook_url)
-            requests.post(
+            post_webhook(
                 webhook_url,
                 json=body,
                 timeout=10,
                 headers=headers,
-                allow_redirects=False,
             )
         except UnsafeOutboundUrl as e:
             logger.warning(f"Blocked unsafe webhook URL for {event}: {e}")

@@ -1,0 +1,189 @@
+"""Changing a newsletter that is scheduled or going out, and its click links."""
+
+import base64
+import html
+import json
+import re
+
+import pytest
+from django.core.management import call_command
+from django.test import override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from escalated.models import Contact, Newsletter, NewsletterDelivery, NewsletterList, Permission, Role
+from escalated.services.newsletter.planner import NewsletterPlanner
+from escalated.services.newsletter.renderer import NewsletterRenderer
+from tests.factories import UserFactory
+
+pytestmark = pytest.mark.django_db
+
+TARGET = "https://landing.example/?a=1&b=2"
+
+
+@pytest.fixture(autouse=True)
+def newsletters_on():
+    with override_settings(
+        ESCALATED={
+            "enable_newsletters": True,
+            "UI_ENABLED": True,
+            "app_url": "http://testserver",
+            "ACCESS": {"roles_permissions": True},
+            "newsletter_markdown_renderer": lambda md: md,
+        }
+    ):
+        yield
+
+
+@pytest.fixture
+def target_list():
+    lst = NewsletterList.objects.create(name="L", kind="static")
+    return lst
+
+
+@pytest.fixture
+def newsletter(target_list):
+    def make(status, **fields):
+        return Newsletter.objects.create(
+            subject="Before",
+            from_email="f@example.com",
+            target_list_id=target_list.id,
+            body_markdown=f'<a href="{html.escape(TARGET)}">Offer</a>',
+            status=status,
+            **fields,
+        )
+
+    return make
+
+
+def editor(client, *slugs):
+    call_command("seed_permissions", verbosity=0)
+    user = UserFactory(username="editor", is_staff=True, is_superuser=True)
+    role = Role.objects.create(name="Editor", slug="editor")
+    role.permissions.set(Permission.objects.filter(slug__in=slugs))
+    assert role.permissions.count() == len(slugs)
+    role.users.add(user)
+    client.force_login(user)
+
+
+def save(client, nl):
+    form = {
+        "subject": "After",
+        "from_email": "f@example.com",
+        "target_list_id": nl.target_list_id,
+        "body_markdown": "hi",
+        "status": "draft",
+    }
+    return client.put(
+        reverse("escalated:admin_newsletters_show", args=[nl.pk]), json.dumps(form), content_type="application/json"
+    )
+
+
+@pytest.mark.parametrize("status", ["sending", "paused", "sent", "failed"])
+def test_a_newsletter_that_is_going_out_or_was_sent_cannot_be_changed(client, newsletter, status):
+    nl = newsletter(status)
+    editor(client, "newsletters.manage", "newsletters.send")
+
+    assert save(client, nl).status_code == 422
+    nl.refresh_from_db()
+    assert (nl.subject, nl.status) == ("Before", status)
+
+
+def test_changing_a_scheduled_newsletter_needs_the_send_permission(client, newsletter):
+    nl = newsletter("scheduled")
+    editor(client, "newsletters.manage")
+
+    assert save(client, nl).status_code == 403
+    nl.refresh_from_db()
+    assert (nl.subject, nl.status) == ("Before", "scheduled")
+
+
+@pytest.mark.parametrize(
+    "status,slugs", [("draft", ["newsletters.manage"]), ("scheduled", ["newsletters.manage", "newsletters.send"])]
+)
+def test_the_right_people_edit_drafts_and_scheduled_newsletters(client, newsletter, status, slugs):
+    nl = newsletter(status)
+    editor(client, *slugs)
+
+    assert save(client, nl).status_code == 302
+    nl.refresh_from_db()
+    assert nl.subject == "After"
+
+
+# --- Click links ---------------------------------------------------------------------
+
+
+@pytest.fixture
+def delivery(newsletter):
+    nl = newsletter("sent")
+    contact = Contact.objects.create(email="reader@example.com", name="Reader")
+    return NewsletterDelivery.objects.create(
+        newsletter_id=nl.id,
+        contact_id=contact.id,
+        email_at_send=contact.email,
+        tracking_token="t" * 40,
+        sent_at=timezone.now(),
+    )
+
+
+def click(client, token, target, **extra):
+    encoded = base64.urlsafe_b64encode(target.encode()).decode().rstrip("=")
+    return client.get(reverse("escalated:newsletters_public_click", args=[token]), {"u": encoded, **extra})
+
+
+def mailed_link(delivery):
+    delivery.newsletter = Newsletter.objects.get(pk=delivery.newsletter_id)
+    delivery.contact = Contact.objects.get(pk=delivery.contact_id)
+    body = NewsletterRenderer().render(delivery)
+    return html.unescape(re.search(r'href="([^"]*/escalated/n/c/[^"]*)"', body).group(1))
+
+
+def test_a_mailed_link_redirects_to_its_target(client, delivery):
+    delivery.tracking_token = "t" * 39
+    delivery.save()
+    query = mailed_link(delivery).split("?", 1)[1]
+    url = reverse("escalated:newsletters_public_click", args=[delivery.tracking_token])
+
+    response = client.get(f"{url}?{query}")
+    assert response.status_code == 302
+    assert response["Location"] == TARGET
+    delivery.refresh_from_db()
+    assert delivery.clicks_count == 1
+
+
+def test_a_link_that_was_not_in_the_mail_is_refused(client, delivery):
+    signature = mailed_link(delivery).rsplit("s=", 1)[1]
+    for token in (delivery.tracking_token, "unknown"):
+        assert click(client, token, "https://evil.example/").status_code == 400
+        assert click(client, token, "https://evil.example/", s=signature).status_code == 400
+
+
+def test_a_link_mailed_before_links_were_signed_still_works(client, delivery):
+    # Those links carry the address as it stands in the HTML.
+    old = html.escape(TARGET)
+    assert click(client, delivery.tracking_token, old).status_code == 302
+
+    # A newer delivery's links are always signed.
+    NewsletterDelivery.objects.filter(pk=delivery.pk).update(tracking_token="n" * 39)
+    assert click(client, "n" * 39, old).status_code == 400
+
+
+def test_a_signed_link_works_after_the_secret_key_is_rotated(client, delivery, settings):
+    query = mailed_link(delivery).split("?", 1)[1]
+    url = reverse("escalated:newsletters_public_click", args=[delivery.tracking_token]) + "?" + query
+    Newsletter.objects.all().delete()
+
+    settings.SECRET_KEY, settings.SECRET_KEY_FALLBACKS = "new-key", [settings.SECRET_KEY]
+    assert client.get(url).status_code == 302
+    settings.SECRET_KEY_FALLBACKS = []
+    assert client.get(url).status_code == 400
+
+
+def test_planned_deliveries_get_signed_tokens(newsletter, target_list):
+    from escalated.models import NewsletterListMember
+
+    contact = Contact.objects.create(email="reader@example.com", name="Reader")
+    NewsletterListMember.objects.create(list_id=target_list.id, contact_id=contact.id)
+    NewsletterPlanner().plan(newsletter("draft"))
+
+    assert len(NewsletterDelivery.objects.get().tracking_token) == 39

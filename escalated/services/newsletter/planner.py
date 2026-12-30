@@ -11,6 +11,7 @@ from escalated.models import Contact, Newsletter, NewsletterDelivery, Newsletter
 
 from .bounce_suppression_store import BounceSuppressionStore
 from .contact_segment_resolver import ContactSegmentResolver
+from .renderer import SIGNED_TOKEN_LENGTH
 
 
 class NewsletterPlanner:
@@ -55,7 +56,7 @@ class NewsletterPlanner:
                         contact_id=c["id"],
                         email_at_send=c["email"],
                         status="pending",
-                        tracking_token=secrets.token_hex(20),
+                        tracking_token=secrets.token_hex(20)[:SIGNED_TOKEN_LENGTH],
                         attempt_count=0,
                         is_test=False,
                     )

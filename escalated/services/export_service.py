@@ -3,6 +3,13 @@ import io
 import json
 
 
+def _csv_cell(value):
+    """Text that a spreadsheet would run as a formula, marked as text."""
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return f"'{value}"
+    return value
+
+
 class ExportService:
     EXPORTABLE_REPORTS = [
         "sla_breach_trends",
@@ -79,7 +86,7 @@ class ExportService:
         output = io.StringIO()
         headers = list(dict.fromkeys(k for row in rows for k in row.keys()))
         writer = csv.DictWriter(output, fieldnames=headers, extrasaction="ignore")
-        writer.writeheader()
+        writer.writerow({header: _csv_cell(header) for header in headers})
         for row in rows:
-            writer.writerow(row)
+            writer.writerow({key: _csv_cell(value) for key, value in row.items()})
         return output.getvalue()

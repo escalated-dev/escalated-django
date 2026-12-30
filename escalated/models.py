@@ -6,6 +6,7 @@ from django import VERSION as DJANGO_VERSION
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
 from django.contrib.contenttypes.models import ContentType
+from django.core.cache import cache
 from django.core.serializers.json import DjangoJSONEncoder
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
@@ -1824,6 +1825,22 @@ class Article(models.Model):
         """Increment the view count by one."""
         self.view_count += 1
         self.save(update_fields=["view_count", "updated_at"])
+
+    def record_vote(self, helpful, voter):
+        """
+        Count a reader's helpful / not helpful vote. A voter counts once per
+        article for as long as the cache remembers them, up to a year; later
+        votes are ignored. A cache that keeps nothing counts every vote.
+        """
+        digest = hashlib.sha256(f"{self._state.db}|{self._meta.db_table}|{self.pk}|{voter}".encode()).hexdigest()
+        key = f"escalated.article-vote.{digest}"
+        if not cache.add(key, True, 365 * 24 * 60 * 60):
+            return
+        try:
+            self.mark_helpful() if helpful else self.mark_not_helpful()
+        except Exception:
+            cache.delete(key)  # Not counted, so the reader may try again.
+            raise
 
     def mark_helpful(self):
         """Increment the helpful count by one."""

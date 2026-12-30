@@ -80,6 +80,7 @@ class TestAdminApiTokensCreate:
     def test_create_returns_plain_text_token(self, rf):
         admin = UserFactory(username="admin_create", is_staff=True, is_superuser=True)
         user = UserFactory(username="create_owner")
+        DepartmentFactory().agents.add(user)
 
         request = rf.post(
             "/admin/api-tokens/create/",
@@ -175,7 +176,8 @@ class TestAdminApiTokensUpdate:
     def test_update_name_and_abilities(self, rf):
         admin = UserFactory(username="admin_update", is_staff=True, is_superuser=True)
         user = UserFactory(username="update_owner")
-        token = ApiTokenFactory(user=user, abilities=["agent"])
+        DepartmentFactory().agents.add(user)
+        token = ApiToken.create_token(user, "Old name", ["agent"])["token"]
 
         request = rf.post(
             f"/admin/api-tokens/{token.pk}/update/",

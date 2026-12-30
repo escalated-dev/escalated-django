@@ -17,7 +17,7 @@ class TestWebhookDispatcher:
 
         with (
             patch("escalated.outbound_security.socket.getaddrinfo", return_value=PUBLIC_ADDRINFO),
-            patch("escalated.services.webhook_dispatcher.requests.post") as mock_post,
+            patch("escalated.outbound_security.requests.Session.post") as mock_post,
         ):
             mock_post.return_value = MagicMock(status_code=200, text="OK")
             dispatcher.dispatch("ticket.created", {"ticket_id": 1})
@@ -28,7 +28,7 @@ class TestWebhookDispatcher:
         WebhookFactory(events=["ticket.created"], active=False)
         dispatcher = WebhookDispatcher()
 
-        with patch("escalated.services.webhook_dispatcher.requests.post") as mock_post:
+        with patch("escalated.outbound_security.requests.Session.post") as mock_post:
             dispatcher.dispatch("ticket.created", {"ticket_id": 1})
             mock_post.assert_not_called()
 
@@ -38,7 +38,7 @@ class TestWebhookDispatcher:
         WebhookFactory(events=["ticket.resolved"], active=True)
         dispatcher = WebhookDispatcher()
 
-        with patch("escalated.services.webhook_dispatcher.requests.post") as mock_post:
+        with patch("escalated.outbound_security.requests.Session.post") as mock_post:
             dispatcher.dispatch("ticket.created", {"ticket_id": 1})
             mock_post.assert_not_called()
 
@@ -50,7 +50,7 @@ class TestWebhookDispatcher:
 
         with (
             patch("escalated.outbound_security.socket.getaddrinfo", return_value=PUBLIC_ADDRINFO),
-            patch("escalated.services.webhook_dispatcher.requests.post") as mock_post,
+            patch("escalated.outbound_security.requests.Session.post") as mock_post,
         ):
             mock_post.return_value = MagicMock(status_code=200, text="OK")
             dispatcher.dispatch("ticket.created", {"ticket_id": 1})
@@ -64,7 +64,7 @@ class TestWebhookDispatcher:
 
         with (
             patch("escalated.outbound_security.socket.getaddrinfo", return_value=PUBLIC_ADDRINFO),
-            patch("escalated.services.webhook_dispatcher.requests.post") as mock_post,
+            patch("escalated.outbound_security.requests.Session.post") as mock_post,
         ):
             mock_post.return_value = MagicMock(status_code=302, text="redirect")
             dispatcher.dispatch("ticket.created", {"ticket_id": 1})
@@ -75,7 +75,7 @@ class TestWebhookDispatcher:
         webhook = WebhookFactory(events=["ticket.created"], active=True, url="http://127.0.0.1:8000/hook")
         dispatcher = WebhookDispatcher()
 
-        with patch("escalated.services.webhook_dispatcher.requests.post") as mock_post:
+        with patch("escalated.outbound_security.requests.Session.post") as mock_post:
             dispatcher.dispatch("ticket.created", {"ticket_id": 1})
 
         mock_post.assert_not_called()

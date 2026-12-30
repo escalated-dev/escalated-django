@@ -4,6 +4,39 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- Plugin pages and endpoints ask for the two-factor challenge like the built-in screens. Public plugin webhooks do not.
+- The plugin bridge no longer passes the `Cookie`, `Authorization`, `Proxy-*` and CSRF headers of a request on to plugins.
+- API tokens can be made only for staff and, with roles and permissions on, not for somebody with permissions you lack. The same applies to adding abilities to a token.
+- A SAML sign-in finishes only in the browser that started it.
+- Single sign-on refuses an email address that matches several users.
+- HTML in incoming mail is cleaned with a list of allowed elements, attributes and link types.
+- Customer and guest ticket pages receive only the fields customers may see. Staff appear by name.
+- Purging a ticket also empties the logged emails it came from.
+- Newsletter click links are signed, and only signed links or links found in that newsletter redirect.
+- Webhooks connect to the address that was checked, without looking the name up a second time.
+- Tickets and chats can be assigned only to active staff who may see the ticket.
+- With roles and permissions on, a macro needs the permission of each of its actions. If one is missing, nothing changes.
+- Incoming mail with several addresses in From, or none, is no longer matched to a user or contact. It opens a ticket without a requester.
+- Text cells in CSV exports that start with `=`, `+`, `-`, `@`, a tab or a carriage return get a leading `'`, so spreadsheets do not run them.
+
+### Fixed
+
+- `poll_imap` marks a message read only after its outcome is saved, so mail is no longer lost when the database or connection fails. It handles up to 50 messages per run; `--limit` changes that. A message that cannot be read is logged as failed and does not hold up the rest.
+- A newsletter cannot be changed once sending has started, and a scheduled one is read again just before it is sent.
+- When two agents accept the same chat, only the first one gets it.
+- A reader's vote on a knowledge base article counts once.
+
+### Upgrading
+
+- This release adds no database migrations and no required settings.
+- Plugins that read the withheld headers need another way to identify the caller.
+- SAML sign-ins that are in progress during the upgrade have to be started again.
+- Keep the old key in `SECRET_KEY_FALLBACKS` when you change `SECRET_KEY`, so links in sent newsletters keep working. Links sent before this release work while the newsletter still contains their target.
+- Custom versions of the customer and guest ticket pages no longer receive staff-only fields such as metadata and SLA data.
+- With a large unread mailbox, `poll_imap` needs several runs.
+
 ## [0.8.7] - 2026-12-30
 
 ### Security

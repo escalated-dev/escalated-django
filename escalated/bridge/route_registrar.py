@@ -20,6 +20,19 @@ from django.views.decorators.csrf import csrf_exempt
 
 logger = logging.getLogger("escalated.bridge")
 
+# Credentials of the caller, which never reach plugin code.
+WITHHELD_HEADERS = {"cookie", "authorization", "x-csrftoken", "x-csrf-token", "x-xsrf-token"}
+
+
+def _plugin_headers(request) -> dict:
+    """The request's headers as a plugin gets them, without the caller's credentials."""
+    return {
+        name: value
+        for name, value in request.headers.items()
+        if name.lower() not in WITHHELD_HEADERS and not name.lower().startswith("proxy-")
+    }
+
+
 VALID_HTTP_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
 
 
@@ -115,6 +128,12 @@ class RouteRegistrar:
             if not getattr(request.user, "is_staff", False) and not admin_gate_replaced(request):
                 return HttpResponseForbidden("Admin access required.")
 
+            from escalated.access import enforce_two_factor
+
+            refused = enforce_two_factor(request, "")
+            if refused is not None:
+                return refused
+
             if capability and not request.user.has_perm(capability):
                 return HttpResponseForbidden(f"Missing permission: {capability}")
 
@@ -203,6 +222,12 @@ class RouteRegistrar:
             if not getattr(request.user, "is_staff", False):
                 return HttpResponseForbidden("Admin access required.")
 
+            from escalated.access import enforce_two_factor
+
+            refused = enforce_two_factor(request, "")
+            if refused is not None:
+                return refused
+
             if capability and not request.user.has_perm(capability):
                 return HttpResponseForbidden(f"Missing permission: {capability}")
 
@@ -221,7 +246,7 @@ class RouteRegistrar:
                     {
                         "body": body,
                         "params": dict(request.GET),
-                        "headers": dict(request.headers),
+                        "headers": _plugin_headers(request),
                     },
                 )
                 return JsonResponse(result if isinstance(result, (dict, list)) else {"result": result}, safe=False)
@@ -288,7 +313,7 @@ class RouteRegistrar:
                     http_method,
                     wh_path,
                     body,
-                    dict(request.headers),
+                    _plugin_headers(request),
                 )
                 return JsonResponse(
                     result if isinstance(result, (dict, list)) else (result or {}),

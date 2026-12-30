@@ -13,6 +13,7 @@ from django.http import HttpResponseForbidden, HttpResponseNotFound, JsonRespons
 from django.shortcuts import redirect
 from django.utils import timezone
 
+from escalated.access import feature_enabled, user_permissions
 from escalated.api_serializers import ApiTokenSerializer
 from escalated.conf import get_setting
 from escalated.models import ApiToken
@@ -39,6 +40,19 @@ def _get_agent_users():
         for u in users
         if is_agent(u) or is_admin(u)
     ]
+
+
+def _may_not_act_as(request, owner):
+    """
+    Why the signed-in admin may not make a token for this user, or None. A
+    token acts as its owner, so the owner must be staff and, while roles &
+    permissions is on, hold no permission the admin lacks.
+    """
+    if owner is None or not (is_agent(owner) or is_admin(owner)):
+        return "API tokens can only be given to staff."
+    if feature_enabled("roles_permissions") and set(user_permissions(owner)) - set(user_permissions(request.user)):
+        return "This user has permissions you do not have."
+    return None
 
 
 @login_required
@@ -106,6 +120,9 @@ def api_tokens_create(request):
         user = User.objects.get(pk=user_id)
     except (User.DoesNotExist, ValueError, TypeError):
         return JsonResponse({"message": "User not found."}, status=404)
+    refusal = _may_not_act_as(request, user)
+    if refusal:
+        return JsonResponse({"message": "Validation failed.", "errors": {"user_id": refusal}}, status=422)
 
     # Parse abilities
     abilities = data.get("abilities", ["*"])
@@ -184,6 +201,14 @@ def api_tokens_update(request, token_id):
             except (json.JSONDecodeError, ValueError):
                 abilities = None
         if abilities is not None:
+            # Adding abilities is as good as a new token; a rename or fewer
+            # abilities needs no check.
+            current = token.abilities or []
+            wanted = abilities if isinstance(abilities, list) else [abilities]
+            if "*" not in current and any(ability not in current for ability in wanted):
+                refusal = _may_not_act_as(request, token.tokenable)
+                if refusal:
+                    return JsonResponse({"message": "Validation failed.", "errors": {"abilities": refusal}}, status=422)
             token.abilities = abilities
 
     token.save()

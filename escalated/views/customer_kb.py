@@ -8,6 +8,8 @@ it is switched off and 403 to visitors who are not signed in unless it is
 public.
 """
 
+import ipaddress
+
 from django.core.paginator import Paginator
 from django.db.models import Count, Q
 from django.http import Http404, HttpResponseForbidden, HttpResponseNotAllowed, JsonResponse
@@ -15,6 +17,7 @@ from django.shortcuts import redirect
 from django.utils.translation import gettext as _
 
 from escalated import kb_guards
+from escalated.guest_throttle import client_ip
 from escalated.models import Article, ArticleCategory
 from escalated.rendering import paginated, render_page
 from escalated.request_data import request_data
@@ -113,6 +116,21 @@ def show(request, slug):
     )
 
 
+def _voter(request):
+    user = getattr(request, "user", None)
+    if user is not None and user.is_authenticated:
+        return f"{user._meta.label}|{user.pk}"
+    ip = client_ip(request)
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if address.version == 6 and not address.ipv4_mapped:
+        # One IPv6 host usually holds a whole /64.
+        return str(ipaddress.ip_network((address, 64), strict=False))
+    return str(getattr(address, "ipv4_mapped", None) or address)
+
+
 def feedback(request, slug):
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
@@ -124,10 +142,8 @@ def feedback(request, slug):
 
     article = _published(slug)
     helpful = request_data(request).get("helpful")
-    if helpful in TRUE:
-        article.mark_helpful()
-    elif helpful in FALSE:
-        article.mark_not_helpful()
+    if helpful in TRUE or helpful in FALSE:
+        article.record_vote(helpful in TRUE, _voter(request))
     else:
         message = _("The helpful field must be true or false.")
         return JsonResponse({"message": message, "errors": {"helpful": message}}, status=422)

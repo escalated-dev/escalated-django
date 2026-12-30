@@ -84,6 +84,8 @@ def click(request, token: str):
     destination = _decode_tracked_url(request.GET.get("u", ""))
     if not destination:
         return HttpResponse("Bad Request", status=400)
+    if not NewsletterRenderer().is_tracked_link(token, destination, request.GET.get("s", "")):
+        return HttpResponse("This link is not valid.", status=400, content_type="text/plain")
     NewsletterTracker().record_click(token, destination)
     response = HttpResponse(status=302)
     response["Location"] = destination
@@ -136,5 +138,5 @@ def view_in_browser(request, token: str):
     delivery.newsletter = nl
     nl.template = NewsletterTemplate.objects.filter(id=nl.template_id).first() if nl.template_id else None
     delivery.contact = Contact.objects.filter(id=delivery.contact_id).first()
-    html_body = NewsletterRenderer().render(delivery)
+    html_body = NewsletterRenderer().render_for_browser(delivery)
     return HttpResponse(html_body, content_type="text/html", status=200)

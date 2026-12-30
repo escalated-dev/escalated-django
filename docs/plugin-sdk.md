@@ -125,6 +125,10 @@ registered under the configured `ROUTE_PREFIX` (default `support`):
 | Endpoints | `/{prefix}/api/plugins/{plugin}/{path}` | Admin required |
 | Webhooks | `/{prefix}/webhooks/plugins/{plugin}/{path}` | None (public) |
 
+Pages and endpoints ask for the two-factor challenge like the built-in screens;
+webhooks do not. The bridge does not pass a request's `Cookie`, `Authorization`,
+`Proxy-*` and CSRF headers on to the plugin.
+
 ### Supported `ctx.*` callbacks
 
 | Method | Description |

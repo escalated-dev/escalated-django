@@ -16,8 +16,24 @@ from urllib.parse import urlparse
 
 from django.conf import settings
 from django.template.loader import get_template
+from django.utils.crypto import constant_time_compare, salted_hmac
+
+from escalated.models import Contact, Newsletter, NewsletterDelivery, NewsletterTemplate
 
 ALLOWED_SCHEMES = {"http", "https", "mailto", "tel"}
+
+# The token length of deliveries whose links are always signed. Tokens were 40
+# characters before links were signed, so the length tells the two apart.
+SIGNED_TOKEN_LENGTH = 39
+
+_LINK = re.compile(r'(<a\s[^>]*\bhref=)(["\'])(.*?)\2', re.IGNORECASE)
+
+
+def click_signature(token: str, target: str, key: str | None = None) -> str:
+    """The signature of a click-tracking link: its target, for one delivery."""
+    return salted_hmac(
+        "escalated.newsletter-click", f"{token}|{target}", secret=key or settings.SECRET_KEY, algorithm="sha256"
+    ).hexdigest()[:32]
 
 
 def _conf(key: str, default=None):
@@ -26,6 +42,51 @@ def _conf(key: str, default=None):
 
 class NewsletterRenderer:
     def render(self, delivery) -> str:
+        """The mail for a delivery. Previews and test mails, which have no stored delivery, get direct links."""
+        return self._render_with_links(delivery, signed=delivery.pk is not None)
+
+    def render_for_browser(self, delivery) -> str:
+        """
+        The page for "view in browser". Its links are direct: it shows the
+        newsletter as it is now, and only links that were mailed are signed.
+        """
+        return self._render_with_links(delivery, signed=False)
+
+    def _render_with_links(self, delivery, signed: bool) -> str:
+        themed = self._render_untracked(delivery)
+        if not _conf("newsletter_tracking_enabled", True):
+            return themed
+        themed = self._rewrite_links(themed, delivery, signed)
+        return self._inject_pixel(themed, delivery)
+
+    def is_tracked_link(self, token: str, target: str, signature: str) -> bool:
+        """
+        Whether a click-tracking request may be sent on to ``target``: the
+        link is signed, or (mail sent before links were signed) the newsletter
+        that went out with this token contains that link and its template has
+        not changed since.
+        """
+        for key in [settings.SECRET_KEY, *settings.SECRET_KEY_FALLBACKS]:
+            if constant_time_compare(click_signature(token, target, key), signature):
+                return True
+        if len(token) == SIGNED_TOKEN_LENGTH:
+            return False
+
+        delivery = NewsletterDelivery.objects.filter(tracking_token=token).first()
+        newsletter = Newsletter.objects.filter(pk=delivery.newsletter_id).first() if delivery else None
+        contact = Contact.objects.filter(pk=delivery.contact_id).first() if delivery else None
+        if newsletter is None or contact is None:
+            return False
+        template = NewsletterTemplate.objects.filter(pk=newsletter.template_id).first()
+        if template is not None and not newsletter.body_markdown:
+            if template.updated_at > (delivery.sent_at or delivery.created_at):
+                return False
+        newsletter.template = template
+        delivery.newsletter = newsletter
+        delivery.contact = contact
+        return any(match.group(3) == target for match in _LINK.finditer(self._render_untracked(delivery)))
+
+    def _render_untracked(self, delivery) -> str:
         n = delivery.newsletter
         contact = delivery.contact
         body_md = n.body_markdown or (n.template.body_markdown if n.template_id and n.template else "")
@@ -38,7 +99,7 @@ class NewsletterRenderer:
         body = self._markdown_to_html(body_md or "")
         body = self._resolve_merge_fields(body, contact, delivery)
 
-        themed = self._render_theme(
+        return self._render_theme(
             theme_slug,
             {
                 "subject": n.subject,
@@ -48,12 +109,6 @@ class NewsletterRenderer:
                 "brand": self._brand(),
             },
         )
-
-        if not _conf("newsletter_tracking_enabled", True):
-            return themed
-
-        themed = self._rewrite_links(themed, delivery)
-        return self._inject_pixel(themed, delivery)
 
     def unsubscribe_url(self, delivery) -> str:
         return f"{self._base_url()}/escalated/n/u/{delivery.tracking_token}"
@@ -112,7 +167,7 @@ class NewsletterRenderer:
             template = get_template("escalated/newsletter_themes/default.html")
         return template.render(ctx)
 
-    def _rewrite_links(self, body: str, delivery) -> str:
+    def _rewrite_links(self, body: str, delivery, signed: bool = True) -> str:
         unsub = self.unsubscribe_url(delivery)
         view = self.view_in_browser_url(delivery)
 
@@ -127,11 +182,15 @@ class NewsletterRenderer:
                 return match.group(0)
             if href.startswith(unsub) or href.startswith(view):
                 return match.group(0)
-            encoded = base64.urlsafe_b64encode(href.encode()).decode().rstrip("=")
-            tracked = f"{self._base_url()}/escalated/n/c/{delivery.tracking_token}?u={encoded}"
-            return f"{attr_prefix}{quote}{tracked}{quote}"
+            if not signed:
+                return match.group(0)
+            target = html.unescape(href)
+            encoded = base64.urlsafe_b64encode(target.encode()).decode().rstrip("=")
+            signature = click_signature(delivery.tracking_token, target)
+            tracked = f"{self._base_url()}/escalated/n/c/{delivery.tracking_token}?u={encoded}&s={signature}"
+            return f"{attr_prefix}{quote}{html.escape(tracked)}{quote}"
 
-        return re.sub(r'(<a\s[^>]*\bhref=)(["\'])(.*?)\2', repl, body, flags=re.IGNORECASE)
+        return _LINK.sub(repl, body)
 
     def _inject_pixel(self, body: str, delivery) -> str:
         url = f"{self._base_url()}/escalated/n/o/{delivery.tracking_token}.gif"

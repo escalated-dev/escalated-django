@@ -383,6 +383,7 @@ ROUTES = {
     "escalated.sso.login": r("sso_login"),
     "escalated.sso.saml.metadata": r("sso_saml_metadata"),
     "escalated.sso.saml.acs": r("sso_saml_acs", POST),
+    "escalated.sso.complete": r("sso_complete"),
     "escalated.sso.oauth.callback": r("sso_oauth_callback"),
     "escalated.sso.jwt.callback": r("sso_jwt_callback", GET + POST),
 }

@@ -15,7 +15,7 @@ from django.urls import get_resolver, reverse
 
 from escalated import access
 from escalated.management.commands.seed_permissions import PERMISSIONS
-from escalated.models import Department, Permission, Role, Ticket
+from escalated.models import ApiToken, Department, Permission, Role, Ticket
 from tests.factories import ApiTokenFactory, DepartmentFactory, TicketFactory, UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -344,3 +344,41 @@ def test_assign_role_command(capsys):
         call_command("assign_role", "nobody-here", "admin")
     with pytest.raises(Exception):
         call_command("assign_role", user.username, "nope")
+
+
+# --- API tokens act as their owner ----------------------------------------------
+
+
+def _create_token(client, owner):
+    data = {"name": "T", "user_id": str(owner.pk), "abilities": ["agent"]}
+    return post(client, reverse("escalated:admin_api_tokens_create"), data)
+
+
+def test_api_tokens_are_only_given_to_staff(client):
+    client.force_login(staff("admin"))
+    response = _create_token(client, UserFactory(username="customer"))
+    assert response.status_code == 422
+    assert ApiToken.objects.count() == 0
+    assert _create_token(client, staff("agent")).status_code == 201
+
+
+def test_an_api_token_owner_needs_no_permission_the_creator_lacks(client, settings):
+    enforce(settings)
+    limited = staff("admin", ["api_token.view", "api_token.create", "api_token.edit", "api_token.manage"])
+    client.force_login(limited)
+
+    assert _create_token(client, staff("admin", "admin")).status_code == 422
+    assert ApiToken.objects.count() == 0
+    assert _create_token(client, limited).status_code == 201
+
+
+def test_adding_abilities_to_a_token_is_checked_like_a_new_one(client, settings):
+    enforce(settings)
+    token = ApiToken.create_token(user=staff("admin", "admin"), name="T", abilities=["agent"])["token"]
+    client.force_login(staff("admin", ["api_token.view", "api_token.create", "api_token.edit", "api_token.manage"]))
+    url = reverse("escalated:admin_api_tokens_update", args=[token.pk])
+
+    assert post(client, url, {"abilities": ["agent", "admin"]}).status_code == 422
+    token.refresh_from_db()
+    assert token.abilities == ["agent"]
+    assert post(client, url, {"name": "Renamed", "abilities": ["agent"]}).status_code == 200

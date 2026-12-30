@@ -251,6 +251,19 @@ class TicketAccessMiddleware:
         return self.get_response(request)
 
 
+def ensure_assignable(agent, ticket=None):
+    """
+    Refuse an assignee somebody picked who is not active staff or, given the
+    ticket, may not see it. Assigning a ticket grants access to it.
+    """
+    from escalated.permissions import is_admin, is_agent
+
+    if not (getattr(agent, "is_active", True) and (is_agent(agent) or is_admin(agent))) or not (
+        ticket is None or allows_ticket(agent, ticket)
+    ):
+        raise ValidationError("That user cannot be assigned this ticket.")
+
+
 ASSIGNABLE_AGENT_LIMIT = 500
 
 

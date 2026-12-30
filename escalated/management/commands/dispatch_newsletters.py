@@ -1,6 +1,7 @@
 """Plan due scheduled newsletters and dispatch pending delivery batches."""
 
 from django.core.management.base import BaseCommand
+from django.db import router, transaction
 from django.utils import timezone
 
 from escalated.models import Newsletter
@@ -19,8 +20,12 @@ class Command(BaseCommand):
 
         planner = NewsletterPlanner()
         due = Newsletter.objects.filter(status="scheduled", scheduled_at__lte=timezone.now())
-        for newsletter in due:
-            planner.plan(newsletter)
+        for pk in list(due.values_list("pk", flat=True)):
+            # Read again under a lock: an admin may be changing it.
+            with transaction.atomic(using=router.db_for_write(Newsletter)):
+                newsletter = due.select_for_update().filter(pk=pk).first()
+                if newsletter is not None:
+                    planner.plan(newsletter)
 
         NewsletterDispatcher().dispatch_batch()
         self.stdout.write(self.style.SUCCESS("Newsletter dispatch complete."))

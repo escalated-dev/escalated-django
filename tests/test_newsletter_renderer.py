@@ -34,7 +34,7 @@ class TestNewsletterRenderer:
             status="draft",
         )
         contact = Contact.objects.create(email="user@example.com", name="Ada Lovelace")
-        delivery = NewsletterDelivery(
+        delivery = NewsletterDelivery.objects.create(
             newsletter_id=nl.id,
             contact_id=contact.id,
             email_at_send=contact.email,
@@ -63,6 +63,12 @@ class TestNewsletterRenderer:
         assert "https://example.com/path" not in html
         assert "/escalated/n/c/" in html
         assert ".gif" in html
+
+    def test_previews_have_direct_links(self):
+        d = self._delivery()
+        d.newsletter.body_markdown = '<a href="https://example.com/path">link</a>'
+        d.pk = None
+        assert 'href="https://example.com/path"' in NewsletterRenderer().render(d)
 
     def test_tracking_disabled(self, settings):
         settings.ESCALATED["newsletter_tracking_enabled"] = False

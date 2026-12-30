@@ -122,11 +122,23 @@ def test_feedback(client, user, kb):
 
     response = client.post(url, data=json.dumps({"helpful": True}), content_type="application/json")
     assert response.status_code in (302, 303)
-    client.post(url, {"helpful": "0"})
+    client.post(url, {"helpful": "0"})  # A reader counts once.
     assert client.post(url, {}).status_code == 422
+    client.force_login(UserFactory(username="second_reader"))
+    client.post(url, {"helpful": "0"})
 
     kb["refunds"].refresh_from_db()
     assert (kb["refunds"].helpful_count, kb["refunds"].not_helpful_count) == (1, 1)
+
+
+@pytest.mark.django_db
+def test_visitors_vote_once_per_address(client, kb):
+    url = reverse("escalated:customer_kb_feedback", args=["refunds"])
+    for address in ("192.0.2.1", "192.0.2.1", "::ffff:192.0.2.1", "2001:db8::1", "2001:db8::2", "2001:db8:0:1::1"):
+        client.post(url, {"helpful": "1"}, REMOTE_ADDR=address)
+
+    kb["refunds"].refresh_from_db()
+    assert kb["refunds"].helpful_count == 3
 
 
 @pytest.mark.django_db

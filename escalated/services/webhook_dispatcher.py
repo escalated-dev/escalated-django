@@ -4,9 +4,7 @@ import json
 import logging
 from datetime import datetime, timezone
 
-import requests
-
-from escalated.outbound_security import UnsafeOutboundUrl, validate_outbound_webhook_url
+from escalated.outbound_security import UnsafeOutboundUrl, post_webhook
 
 logger = logging.getLogger(__name__)
 
@@ -52,8 +50,7 @@ class WebhookDispatcher:
         )
 
         try:
-            validate_outbound_webhook_url(webhook.url)
-            response = requests.post(webhook.url, data=body, headers=headers, timeout=10, allow_redirects=False)
+            response = post_webhook(webhook.url, data=body, headers=headers, timeout=10)
             delivery.response_code = response.status_code
             delivery.response_body = response.text[:2000]
             delivery.delivered_at = datetime.now(timezone.utc)

@@ -1,3 +1,7 @@
+import contextlib
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.utils import timezone
 
 from escalated import chat_tokens
@@ -11,6 +15,10 @@ from escalated.signals import (
     chat_transferred,
     ticket_created,
 )
+
+
+class ChatNotWaiting(ValidationError):
+    """Somebody else took the chat, or it ended, before this agent could."""
 
 
 class ChatSessionService:
@@ -59,25 +67,30 @@ class ChatSessionService:
 
     def assign_agent(self, session, agent):
         """
-        Assign an agent to a waiting chat session.
+        Assign an agent to a waiting chat session. Only one agent gets it:
+        ``ChatNotWaiting`` is raised once it is no longer waiting.
 
         Returns:
             ChatSession: The updated session.
         """
-        from django.core.exceptions import ValidationError
-
         from escalated.ticket_access import allows_ticket
 
         if not allows_ticket(agent, session.ticket):
             raise ValidationError("The agent cannot access this ticket.")
-        session.agent = agent
-        session.status = ChatSession.Status.ACTIVE
-        session.save(update_fields=["agent", "status", "updated_at"])
 
         ticket = session.ticket
-        ticket.assigned_to = agent
-        ticket.status = Ticket.Status.IN_PROGRESS
-        ticket.save(update_fields=["assigned_to", "status", "updated_at"])
+        with transaction.atomic():
+            # One statement, so of two agents accepting at once only one matches.
+            taken = ChatSession.objects.filter(pk=session.pk, status=ChatSession.Status.WAITING).update(
+                agent=agent, status=ChatSession.Status.ACTIVE, updated_at=timezone.now()
+            )
+            if not taken:
+                raise ChatNotWaiting("Chat is not in waiting state")
+            ticket.assigned_to = agent
+            ticket.status = Ticket.Status.IN_PROGRESS
+            ticket.save(update_fields=["assigned_to", "status", "updated_at"])
+        session.agent = agent
+        session.status = ChatSession.Status.ACTIVE
 
         chat_assigned.send(sender=ChatSession, session=session, ticket=ticket, agent=agent)
 
@@ -121,8 +134,6 @@ class ChatSessionService:
         Returns:
             ChatSession: The updated session.
         """
-        from django.core.exceptions import ValidationError
-
         from escalated.ticket_access import allows_ticket
 
         if to_agent is None and to_department is None:
@@ -162,7 +173,8 @@ class ChatSessionService:
 
             agent = ChatRoutingService().find_available_agent(department=to_department, ticket=ticket)
             if agent is not None:
-                self.assign_agent(session, agent)
+                with contextlib.suppress(ChatNotWaiting):
+                    self.assign_agent(session, agent)
                 session.refresh_from_db()
 
         return session

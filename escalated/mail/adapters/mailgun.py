@@ -4,7 +4,7 @@ import json
 import logging
 
 from escalated.conf import get_setting
-from escalated.mail import sender_authentication
+from escalated.mail import address_parser, sender_authentication
 from escalated.mail.adapters.base import BaseAdapter
 from escalated.mail.inbound_message import InboundMessage
 
@@ -84,12 +84,9 @@ class MailgunAdapter(BaseAdapter):
 
     def parse_request(self, request) -> InboundMessage:
         """Parse a Mailgun inbound webhook into an InboundMessage."""
-        from_header = request.POST.get("from", "")
-        from_name, from_email = self._parse_from(from_header)
-
-        # Fall back to "sender" field if "from" parsing gives empty email
-        if not from_email:
-            from_email = request.POST.get("sender", "")
+        # "from" is the From header; "sender" is the envelope MAIL FROM, which
+        # mailing lists and forwarders rewrite, so it is only used without one.
+        from_name, from_email = address_parser.sender(request.POST.get("from") or request.POST.get("sender", ""))
 
         # Parse headers from JSON
         headers = {}
@@ -119,7 +116,7 @@ class MailgunAdapter(BaseAdapter):
         return InboundMessage(
             from_email=from_email,
             from_name=from_name or None,
-            to_email=request.POST.get("recipient", ""),
+            to_email=address_parser.first_email(request.POST.get("recipient", "")),
             subject=request.POST.get("subject", ""),
             body_text=request.POST.get("body-plain"),
             body_html=request.POST.get("body-html"),
@@ -152,16 +149,3 @@ class MailgunAdapter(BaseAdapter):
             and isinstance(header[1], (str, int, float))
         ]
         return sender_authentication.from_ordered_headers(ordered)
-
-    @staticmethod
-    def _parse_from(from_header: str) -> tuple:
-        """
-        Parse a From header like "John Doe <john@example.com>" into
-        (name, email). Returns ("", raw_header) if parsing fails.
-        """
-        if "<" in from_header and ">" in from_header:
-            parts = from_header.rsplit("<", 1)
-            name = parts[0].strip().strip('"')
-            email = parts[1].rstrip(">").strip()
-            return name, email
-        return "", from_header.strip()
