@@ -284,3 +284,26 @@ def test_a_newsletter_that_starts_sending_meanwhile_is_not_deleted(client, newsl
     assert started
     assert response.status_code == 422
     assert Newsletter.objects.filter(pk=nl.pk).exists()
+
+
+class LaggingReplica:
+    """Sends reads of newsletters to a replica, which does not exist here, once one was written."""
+
+    written = False
+
+    def db_for_read(self, model, **hints):
+        return "replica" if model is Newsletter and self.written else None
+
+    def db_for_write(self, model, **hints):
+        self.written = self.written or model is Newsletter
+
+
+def test_a_claimed_newsletter_is_read_where_it_was_claimed(newsletter, settings):
+    nl = newsletter("scheduled", scheduled_at=timezone.now() - timedelta(minutes=1))
+    settings.DATABASE_ROUTERS = [LaggingReplica()]
+
+    dispatch = "escalated.management.commands.dispatch_newsletters.NewsletterDispatcher.dispatch_batch"
+    with patch.object(NewsletterPlanner, "plan") as plan, patch(dispatch):
+        call_command("dispatch_newsletters")
+
+    assert [call.args[0].pk for call in plan.call_args_list] == [nl.pk]

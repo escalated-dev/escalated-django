@@ -113,7 +113,11 @@ class LocalDriver:
             ticket.closed_at = None
 
         ticket.save()
+        self.status_changed(ticket, user, old_status, new_status)
+        return ticket
 
+    def status_changed(self, ticket, user, old_status, new_status):
+        """Log a status change that is saved, and send its signals."""
         self._log_activity(
             ticket,
             TicketActivity.ActivityType.STATUS_CHANGED,
@@ -138,8 +142,6 @@ class LocalDriver:
             ticket_reopened.send(sender=Ticket, ticket=ticket, user=user)
         elif new_status == Ticket.Status.ESCALATED:
             ticket_escalated.send(sender=Ticket, ticket=ticket, user=user, reason="Manual escalation")
-
-        return ticket
 
     def assign_ticket(self, ticket, user, agent):
         """Assign a ticket to an agent."""

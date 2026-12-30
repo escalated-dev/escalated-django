@@ -36,8 +36,8 @@ class MacroService:
             The updated Ticket instance.
 
         Every action is checked first, so a macro with one the user may not
-        take (PermissionDenied), or an assignee who cannot
-        take the ticket (ValidationError), changes nothing.
+        take (PermissionDenied), or an assignee who is not
+        found or cannot take the ticket (ValidationError), changes nothing.
         """
         self._authorize(macro, ticket, user)
 
@@ -111,5 +111,6 @@ class MacroService:
                     agent = User.objects.filter(pk=user_pk(value)).first()
                 except ValidationError:
                     agent = None
-                if agent is not None:
-                    ensure_assignable(agent, ticket, department_id)
+                if agent is None:
+                    raise ValidationError("The user this macro assigns the ticket to was not found.")
+                ensure_assignable(agent, ticket, department_id)

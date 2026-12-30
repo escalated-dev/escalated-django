@@ -50,9 +50,8 @@ class SyncedDriver(LocalDriver):
         )
         return ticket
 
-    def transition_status(self, ticket, user, new_status):
-        old_status = ticket.status
-        ticket = super().transition_status(ticket, user, new_status)
+    def status_changed(self, ticket, user, old_status, new_status):
+        super().status_changed(ticket, user, old_status, new_status)
         self._emit_safe(
             "ticket.status_changed",
             {
@@ -60,10 +59,9 @@ class SyncedDriver(LocalDriver):
                 "reference": ticket.reference,
                 "old_status": old_status,
                 "new_status": new_status,
-                "user_id": user.pk,
+                "user_id": user.pk if user else None,
             },
         )
-        return ticket
 
     def assign_ticket(self, ticket, user, agent):
         ticket = super().assign_ticket(ticket, user, agent)

@@ -208,6 +208,10 @@ fire, delayed workflow actions never run and snoozed tickets never wake.
 and marks each one read after its outcome is saved in the inbound log. Mail that
 could not be handled because the connection or the database failed stays unread
 and is tried again on a later run, after 10 minutes if its ticket was already saved.
+Each run goes on where the last one stopped, so mail that stays unread does not
+hold up the mail behind it. That place is kept in Django's cache, so it needs a
+cache shared between processes: Redis, Memcached or the database cache. With the
+default in-memory cache every run starts at the oldest unread message.
 
 For example, in a crontab (run from your project, with its virtualenv):
 

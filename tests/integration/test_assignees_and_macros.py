@@ -4,12 +4,15 @@ import json
 from unittest.mock import patch
 
 import pytest
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.urls import reverse
 
 from escalated.access import required_for
-from escalated.models import ApiToken, ChatSession, Macro, Permission, Role, Ticket, TicketStatus
+from escalated.models import AgentProfile, ApiToken, ChatSession, Macro, Permission, Role, Ticket, TicketStatus
+from escalated.services.chat_routing_service import ChatRoutingService
 from escalated.services.chat_session_service import ChatChanged, ChatNotWaiting, ChatSessionService
+from escalated.services.macro_service import MacroService
 from escalated.ticket_access import ticket_access
 from tests.factories import DepartmentFactory, TicketFactory, UserFactory
 
@@ -118,7 +121,7 @@ def test_a_macro_needs_the_permission_of_each_action(client, settings, agent, ac
 
 
 def test_only_one_agent_gets_a_waiting_chat(agent):
-    second = UserFactory(username="second")
+    second = UserFactory(username="second", is_staff=True)
     _, session = ChatSessionService().start_chat(name="Guest", email="guest@example.com")
     stale = ChatSession.objects.get(pk=session.pk)
     ChatSessionService().assign_agent(session, agent)
@@ -230,3 +233,84 @@ def test_a_chat_that_ended_meanwhile_is_not_transferred(agent):
 
     session.refresh_from_db()
     assert (session.status, session.agent) == (ChatSession.Status.ENDED, agent)
+
+
+@pytest.mark.parametrize("assignee", [987654, "nobody"])
+def test_a_macro_whose_assignee_is_not_found_changes_nothing(agent, assignee):
+    ticket = TicketFactory(priority="low")
+    macro = macro_by(agent, {"type": "priority", "value": "high"}, {"type": "assign", "value": assignee})
+
+    with pytest.raises(ValidationError):
+        MacroService().apply(macro, ticket, agent)
+
+    ticket.refresh_from_db()
+    assert ticket.priority == "low"
+
+
+def test_chats_are_routed_to_active_staff_only(agent, customer):
+    disabled = UserFactory(username="disabled", is_staff=True, is_active=False)
+    for user in (disabled, customer, agent):
+        AgentProfile.objects.create(user=user, chat_status=AgentProfile.ChatStatus.ONLINE)
+    ticket, session = ChatSessionService().start_chat(name="Guest", email="guest@example.com")
+
+    for user in (disabled, customer):
+        with pytest.raises(ValidationError):
+            ChatSessionService().assign_agent(session, user)
+    assert ChatRoutingService().find_available_agent(ticket=ticket) == agent
+    assert ChatRoutingService().evaluate_routing()["total_online_agents"] == 1
+
+
+FORM = "application/x-www-form-urlencoded"
+CLOSED = json.dumps({"status": "closed"})
+BULK = {"action": "status", "value": "closed"}
+
+
+@pytest.mark.parametrize(
+    ("route", "body", "content_type", "slug"),
+    [
+        ("api_status", CLOSED, "text/plain", "ticket.close"),
+        ("api_status", CLOSED, FORM, "ticket.close"),
+        ("agent_status", "status=closed", FORM, "ticket.close"),
+        # Valid as JSON and as a form, which this view reads.
+        ("agent_status", '{"status": "open", "x": "&status=closed&"}', FORM, "ticket.close"),
+        ("bulk", BULK, "text/plain", "ticket.close"),
+        ("bulk", BULK, FORM, "ticket.close"),
+        ("api_reply", '{"body": "Hi", "is_internal_note": true}', "text/plain", "reply.create_internal"),
+        ("api_reply", '{"body": "Hi", "is_internal_note": true}', FORM, "reply.create_internal"),
+        ("api_reply", '{"body": "Hi", "is_internal_note": "y"}', "application/json", "reply.create_internal"),
+    ],
+)
+def test_the_content_type_does_not_change_the_permission_needed(
+    client, settings, agent, route, body, content_type, slug
+):
+    call_command("seed_permissions")
+    settings.ESCALATED = {**getattr(settings, "ESCALATED", {}), "ACCESS": {"roles_permissions": True}}
+    role = Role.objects.create(name="Editor", slug="editor")
+    role.permissions.set(Permission.objects.filter(slug__in=["ticket.view", "ticket.edit", "reply.create"]))
+    role.users.add(agent)
+    ticket = TicketFactory(status=Ticket.Status.OPEN)
+    if route == "bulk":
+        body = json.dumps({**body, "ticket_ids": [ticket.pk]})
+
+    def send():
+        if route.startswith("api_"):
+            token = ApiToken.create_token(agent, "t", ["agent"])["plain_text_token"]
+            url = f"/support/api/v1/tickets/{ticket.reference}/{route.removeprefix('api_')}/"
+            method = "PATCH" if route == "api_status" else "POST"
+            return client.generic(method, url, body, content_type, HTTP_AUTHORIZATION=f"Bearer {token}")
+        client.force_login(agent)
+        name, args = ("agent_ticket_bulk", []) if route == "bulk" else ("agent_ticket_status", [ticket.pk])
+        return client.generic("POST", reverse(f"escalated:{name}", args=args), body, content_type)
+
+    def changed():
+        ticket.refresh_from_db()
+        return ticket.status == "closed" or ticket.replies.filter(is_internal_note=True).exists()
+
+    response = send()
+    assert response.status_code == 403
+    assert slug in response.content.decode()
+    assert not changed()
+
+    role.permissions.add(Permission.objects.get(slug=slug))
+    assert send().status_code in (200, 201, 302)
+    assert changed()

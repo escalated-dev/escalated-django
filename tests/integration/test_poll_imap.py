@@ -10,9 +10,11 @@ from django.core.management.base import CommandError
 from django.db import OperationalError, connection
 from django.utils import timezone
 
+from escalated import signals
 from escalated.mail.adapters.imap import IMAPAdapter
 from escalated.models import InboundEmail, Reply, Ticket
 from escalated.services.inbound_email_service import InboundEmailService
+from tests.factories import UserFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -297,3 +299,25 @@ def test_a_failure_is_not_recorded_over_another_workers_claim(mailbox):
 
     assert taken
     assert InboundEmail.objects.get().status == "pending"
+
+
+def test_reopening_does_not_write_over_a_later_change(mailbox):
+    agent = UserFactory(username="agent")
+    ticket = Ticket.objects.create(subject="T", description="D", guest_email="jane@example.com", status="closed")
+    mailbox.messages = {b"1": mail(f"Re: [{ticket.reference}]", "<1@x>")}
+
+    def assign_meanwhile(sender, **kwargs):
+        Ticket.objects.filter(pk=ticket.pk).update(assigned_to=agent)
+
+    reopened = []
+    signals.reply_created.connect(assign_meanwhile)
+    signals.ticket_reopened.connect(count := lambda **kwargs: reopened.append(kwargs["ticket"].pk))
+    try:
+        poll()
+    finally:
+        signals.reply_created.disconnect(assign_meanwhile)
+        signals.ticket_reopened.disconnect(count)
+
+    ticket.refresh_from_db()
+    assert (ticket.status, ticket.assigned_to) == ("reopened", agent)
+    assert reopened == [ticket.pk]

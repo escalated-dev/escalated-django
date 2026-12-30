@@ -77,10 +77,9 @@ class ChatSessionService:
         Returns:
             ChatSession: The updated session.
         """
-        from escalated.ticket_access import allows_ticket
+        from escalated.ticket_access import ensure_assignable
 
-        if not allows_ticket(agent, session.ticket):
-            raise ValidationError("The agent cannot access this ticket.")
+        ensure_assignable(agent, session.ticket)
 
         ticket = session.ticket
         with transaction.atomic(using=router.db_for_write(Ticket)):

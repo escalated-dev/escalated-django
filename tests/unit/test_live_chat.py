@@ -160,7 +160,7 @@ class TestChatSessionService:
         service = ChatSessionService()
         ticket, session = service.start_chat(name="Alice", email="alice@test.com")
 
-        agent = UserFactory(username="agent1")
+        agent = UserFactory(username="agent1", is_staff=True)
         session = service.assign_agent(session, agent)
 
         assert session.status == ChatSession.Status.ACTIVE
@@ -172,7 +172,7 @@ class TestChatSessionService:
     def test_end_chat(self):
         service = ChatSessionService()
         ticket, session = service.start_chat(name="Alice", email="alice@test.com")
-        agent = UserFactory(username="agent2")
+        agent = UserFactory(username="agent2", is_staff=True)
         session = service.assign_agent(session, agent)
         session = service.end_chat(session, ended_by=agent)
 
@@ -185,8 +185,8 @@ class TestChatSessionService:
     def test_transfer_chat(self):
         service = ChatSessionService()
         ticket, session = service.start_chat(name="Alice", email="alice@test.com")
-        agent1 = UserFactory(username="agent_a")
-        agent2 = UserFactory(username="agent_b")
+        agent1 = UserFactory(username="agent_a", is_staff=True)
+        agent2 = UserFactory(username="agent_b", is_staff=True)
         session = service.assign_agent(session, agent1)
         session = service.transfer_chat(session, from_agent=agent1, to_agent=agent2)
 
@@ -197,7 +197,7 @@ class TestChatSessionService:
     def test_send_message(self):
         service = ChatSessionService()
         ticket, session = service.start_chat(name="Alice", email="alice@test.com")
-        agent = UserFactory(username="agent3")
+        agent = UserFactory(username="agent3", is_staff=True)
         session = service.assign_agent(session, agent)
 
         reply = service.send_message(session, body="Hello!", sender=agent, sender_type="agent")
@@ -222,7 +222,7 @@ class TestChatSessionService:
     def test_rate_chat(self):
         service = ChatSessionService()
         ticket, session = service.start_chat(name="Alice", email="alice@test.com")
-        agent = UserFactory(username="agent4")
+        agent = UserFactory(username="agent4", is_staff=True)
         session = service.assign_agent(session, agent)
         session = service.end_chat(session, ended_by=agent)
 
@@ -234,7 +234,7 @@ class TestChatSessionService:
 @pytest.mark.django_db
 class TestChatRoutingService:
     def _make_online_agent(self, username, department=None):
-        user = UserFactory(username=username)
+        user = UserFactory(username=username, is_staff=True)
         AgentProfile.objects.create(user=user, chat_status=AgentProfile.ChatStatus.ONLINE)
         if department:
             department.agents.add(user)
@@ -535,7 +535,7 @@ class TestWidgetChatViews:
     def test_rate_chat(self, client):
         session_service = ChatSessionService()
         _, session = session_service.start_chat(name="Rate", email="rate@e.com")
-        agent = UserFactory(username="rate_agent")
+        agent = UserFactory(username="rate_agent", is_staff=True)
         session_service.assign_agent(session, agent)
         session_service.end_chat(session)
 
@@ -555,7 +555,7 @@ class TestWidgetChatViews:
     def test_rate_chat_invalid_rating(self, client):
         session_service = ChatSessionService()
         _, session = session_service.start_chat(name="Rate2", email="rate2@e.com")
-        agent = UserFactory(username="rate_agent2")
+        agent = UserFactory(username="rate_agent2", is_staff=True)
         session_service.assign_agent(session, agent)
         session_service.end_chat(session)
 
@@ -597,7 +597,7 @@ class TestCloseIdleChatsCommand:
 
         service = ChatSessionService()
         _, session = service.start_chat(name="Idle", email="idle@e.com")
-        agent = UserFactory(username="idle_agent")
+        agent = UserFactory(username="idle_agent", is_staff=True)
         service.assign_agent(session, agent)
 
         # Make the session appear idle by backdating updated_at
@@ -620,7 +620,7 @@ class TestCloseIdleChatsCommand:
 
         service = ChatSessionService()
         _, session = service.start_chat(name="Dry", email="dry@e.com")
-        agent = UserFactory(username="dry_agent")
+        agent = UserFactory(username="dry_agent", is_staff=True)
         service.assign_agent(session, agent)
 
         ChatSession.objects.filter(pk=session.pk).update(

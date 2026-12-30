@@ -19,6 +19,7 @@ All notable changes to this project will be documented in this file.
 - Tickets and chats can be assigned only to active staff who may see the ticket.
 - With roles and permissions on, a macro needs the permission of each of its actions. If one is missing, nothing changes.
 - Incoming mail with several addresses in From, or none, is no longer matched to a user or contact. It opens a ticket without a requester.
+- With roles and permissions on, status changes, bulk actions and internal notes need the same permissions whatever content type the request has.
 - Text cells in CSV exports that start with `=`, `+`, `-`, `@`, a tab or a carriage return get a leading `'`, so spreadsheets do not run them.
 
 ### Fixed
@@ -41,7 +42,11 @@ All notable changes to this project will be documented in this file.
 - A newsletter that was paused, also after too many bounces, is no longer mailed, and overlapping `dispatch_newsletters` runs do not send the same message twice.
 - A draft newsletter that starts sending while it is being deleted is kept.
 - A newsletter sent right after it is written is saved together with its deliveries, so `dispatch_newsletters` cannot mark it sent before they exist.
-- Each `poll_imap` run goes on after the last message of the run before and then starts again at the oldest, so mail that stays unread no longer holds up the rest. The place is kept in the cache.
+- Each `poll_imap` run goes on after the last message of the run before and then starts again at the oldest, so mail that stays unread no longer holds up the rest. The place is kept in the cache, which has to be shared between processes (Redis, Memcached or the database cache).
+- `escalated_plugin_cron` runs nothing while `PLUGINS_ENABLED` is off.
+- A macro that assigns a ticket to a user who no longer exists is refused and changes nothing. It ran its other actions before.
+- Chats are routed only to active staff.
+- `dispatch_newsletters` with a read replica sends a newsletter as it was last saved.
 - An emailed reply and the reopening of its ticket are saved together.
 - A vote on an article is counted in the database the article was loaded from.
 - A newsletter that cannot be started no longer holds up the others. `dispatch_newsletters` logs it, sends the rest and ends with an error.

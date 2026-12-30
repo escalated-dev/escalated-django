@@ -29,9 +29,11 @@ class Command(BaseCommand):
             # One conditional update, so two runs cannot both start it, and one
             # an admin has just changed is read as it is now or left alone.
             try:
-                with transaction.atomic(using=router.db_for_write(Newsletter)):
+                db = router.db_for_write(Newsletter)
+                with transaction.atomic(using=db):
                     if due.filter(pk=pk).update(status="sending"):
-                        planner.plan(Newsletter.objects.get(pk=pk))
+                        # A read replica may still have it as it was before.
+                        planner.plan(Newsletter.objects.using(db).get(pk=pk))
             except Exception:  # noqa: BLE001 - one newsletter must not hold up the others
                 logger.exception(f"Could not start newsletter {pk}; it stays scheduled")
                 failed.append(str(pk))

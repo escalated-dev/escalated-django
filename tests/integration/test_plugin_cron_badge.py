@@ -150,8 +150,9 @@ def test_cron_acts_for_no_user_and_a_failing_schedule_does_not_stop_the_others(r
 
 
 @pytest.mark.django_db
-def test_no_cron_runs_when_sdk_plugins_are_off(runtime):
-    with override_settings(ESCALATED={"SDK_ENABLED": False}):
+@pytest.mark.parametrize("off", [{"SDK_ENABLED": False}, {"SDK_ENABLED": True, "PLUGINS_ENABLED": False}])
+def test_no_cron_runs_when_sdk_plugins_are_off(runtime, off):
+    with override_settings(ESCALATED=off):
         call_command("escalated_plugin_cron", at="2026-10-29T09:00:00Z", stdout=StringIO())
 
     assert runtime.sent("cron") == []

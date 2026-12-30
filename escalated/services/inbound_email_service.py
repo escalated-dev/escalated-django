@@ -300,10 +300,10 @@ class InboundEmailService:
             )
             if not held.update(**links):
                 raise InboundEmailTakenOver
-            if reopen:
-                Ticket.objects.filter(pk=ticket.pk, status=ticket.status).update(
-                    status=Ticket.Status.REOPENED, resolved_at=None, closed_at=None, updated_at=timezone.now()
-                )
+            if reopen and Ticket.objects.filter(pk=ticket.pk, status=ticket.status).update(
+                status=Ticket.Status.REOPENED, resolved_at=None, closed_at=None, updated_at=timezone.now()
+            ):
+                inbound.reopened_from = ticket.status
             for name, value in links.items():
                 setattr(inbound, name, value)
 
@@ -356,7 +356,7 @@ class InboundEmailService:
 
             # Only an accepted reply reopens a resolved or closed ticket, as
             # reopen_on_reply.requester says (default: always, as before).
-            InboundEmailService._reopen_after_reply(driver, ticket, "requester", author)
+            InboundEmailService._reopen_after_reply(driver, ticket, "requester", author, inbound)
 
             # Handle attachments on the reply
             InboundEmailService._handle_attachments(reply, message.attachments)
@@ -431,10 +431,15 @@ class InboundEmailService:
         return requester_email.strip().lower() == sender
 
     @staticmethod
-    def _reopen_after_reply(driver, ticket, kind: str, causer):
-        """Reopen the ticket, if :meth:`_reopens` says so, with its activity and signals."""
-        if InboundEmailService._reopens(ticket, kind):
-            driver.transition_status(ticket, causer, Ticket.Status.REOPENED)
+    def _reopen_after_reply(driver, ticket, kind: str, causer, inbound: InboundEmail):
+        """Log and announce that :meth:`_link` reopened the ticket along with the reply."""
+        if inbound.reply_id is None:
+            # A driver that keeps replies elsewhere: nothing was reopened yet.
+            if InboundEmailService._reopens(ticket, kind):
+                driver.transition_status(ticket, causer, Ticket.Status.REOPENED)
+        elif getattr(inbound, "reopened_from", None):
+            ticket.refresh_from_db(using=router.db_for_write(Ticket))
+            driver.status_changed(ticket, causer, inbound.reopened_from, Ticket.Status.REOPENED)
 
     @staticmethod
     def _reopens(ticket, kind: str) -> bool:
@@ -551,7 +556,7 @@ class InboundEmailService:
         )
         InboundEmailService._handle_attachments(reply, message.attachments)
         if not is_note:
-            InboundEmailService._reopen_after_reply(driver, ticket, "agent", agent)
+            InboundEmailService._reopen_after_reply(driver, ticket, "agent", agent, inbound)
 
         inbound.mark_processed(ticket, reply)
         logger.info(

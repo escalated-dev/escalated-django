@@ -52,5 +52,7 @@ def test_the_head_and_code_are_dropped_but_a_tag_left_open_does_not_hide_the_mes
     assert sanitize("2 < 3 & 4 > 1") == "2 &lt; 3 &amp; 4 &gt; 1"
 
 
-def test_malformed_marked_sections_are_read_as_text():
-    assert sanitize("<p>Hi</p><![Example]><script>x</script>") == "<p>Hi</p>&lt;![Example]&gt;"
+def test_malformed_marked_sections_do_not_hide_the_message():
+    # Read as text or as a comment, depending on the Python version.
+    result = sanitize("<p>Hi</p><![Example]><script>x</script>")
+    assert result in ("<p>Hi</p>", "<p>Hi</p>&lt;![Example]&gt;")

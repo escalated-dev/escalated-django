@@ -92,11 +92,13 @@ class ChatRoutingService:
         return ChatRoutingRule.objects.active().filter(department__isnull=True).first()
 
     def _get_online_agents(self, department=None):
-        """Get agents who are online for chat."""
+        """Get active staff who are online for chat."""
+        from escalated.ticket_access import is_active_staff
+
         profiles = AgentProfile.objects.filter(chat_status=AgentProfile.ChatStatus.ONLINE)
 
         if department:
             agent_ids = department.agents.values_list("pk", flat=True)
             profiles = profiles.filter(user_id__in=agent_ids)
 
-        return [p.user for p in profiles.select_related("user")]
+        return [p.user for p in profiles.select_related("user") if is_active_staff(p.user)]

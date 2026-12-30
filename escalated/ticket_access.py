@@ -263,17 +263,19 @@ class TicketAccessMiddleware:
         return self.get_response(request)
 
 
+def is_active_staff(user):
+    from escalated.permissions import is_admin, is_agent
+
+    return getattr(user, "is_active", True) and (is_agent(user) or is_admin(user))
+
+
 def ensure_assignable(agent, ticket, department_id=None):
     """
     Refuse an assignee somebody picked who is not active staff or may not see
     the ticket. Assigning a ticket grants access to it. ``department_id`` is
     the department the ticket is about to move to, if any.
     """
-    from escalated.permissions import is_admin, is_agent
-
-    if not (getattr(agent, "is_active", True) and (is_agent(agent) or is_admin(agent))) or not (
-        allows_ticket(agent, ticket, department_id)
-    ):
+    if not is_active_staff(agent) or not allows_ticket(agent, ticket, department_id):
         raise ValidationError("That user cannot be assigned this ticket.")
 
 
