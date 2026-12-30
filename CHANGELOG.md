@@ -33,11 +33,24 @@ All notable changes to this project will be documented in this file.
 
 - Inbound mail webhooks answer 500 on a temporary database error and 503 while the same message is still being processed, so the mail provider tries again. The mail was recorded as failed before.
 - Mail that the IMAP server does not hand over stays unread for a later poll.
+- Plugins built with the plugin SDK load. Before, the bridge did not read the runtime's plugin list, started it from a path that does not exist, and could not register their endpoints and webhooks. Those can set the status and headers of their response and get path parameters, the query string, headers, the raw body and the client address.
+- An SDK plugin can use the bridge only as itself, not in another plugin's name.
+- A deactivated SDK plugin no longer runs: no hooks, filters, cron, badges, pages, endpoints or webhooks.
+- Threads of one process take turns calling SDK plugins, so a plugin call never runs as another request's user. A plugin that does not answer in time no longer blocks the process on Windows, and its late answer is ignored.
+- What SDK plugins write to stderr goes to the `escalated.bridge` log. A plugin that wrote a lot there stopped answering.
+- A newsletter that was paused, also after too many bounces, is no longer mailed, and overlapping `dispatch_newsletters` runs do not send the same message twice.
+- A draft newsletter that starts sending while it is being deleted is kept.
+- A newsletter sent right after it is written is saved together with its deliveries, so `dispatch_newsletters` cannot mark it sent before they exist.
+- Each `poll_imap` run goes on after the last message of the run before and then starts again at the oldest, so mail that stays unread no longer holds up the rest. The place is kept in the cache.
+- An emailed reply and the reopening of its ticket are saved together.
+- A vote on an article is counted in the database the article was loaded from.
 - A newsletter that cannot be started no longer holds up the others. `dispatch_newsletters` logs it, sends the rest and ends with an error.
 
 ### Upgrading
 
 - This release adds no database migrations and no required settings.
+- With `SDK_ENABLED` on, installed SDK plugins start running with this release. One that was never activated or deactivated counts as active.
+- Plugin endpoints and webhooks need `@escalated-dev/plugin-runtime` with version 1 of the plugin HTTP contract; older runtimes answer 503. The URL holds the slug of the plugin's name, such as `acme--plugin-crm`.
 - Plugins that read the withheld headers need another way to identify the caller.
 - `ChatSessionService.assign_agent()` raises `ChatNotWaiting` when the chat is no longer waiting.
 - With roles and permissions on, custom statuses in the solved category need `ticket.close`.

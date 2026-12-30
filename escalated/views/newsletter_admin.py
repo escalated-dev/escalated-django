@@ -104,9 +104,12 @@ def store(request):
                 {**compose_props(), "errors": {"from_email": "Outbound mail is not configured."}},
             )
 
-    nl = Newsletter.objects.create(created_by=_user_id(request), **validated)
-    if validated["status"] == "sending":
-        NewsletterPlanner().plan(nl)
+    # Saved with its deliveries: a dispatch run in between would find nothing
+    # left to send and mark it sent.
+    with transaction.atomic(using=router.db_for_write(Newsletter)):
+        nl = Newsletter.objects.create(created_by=_user_id(request), **validated)
+        if validated["status"] == "sending":
+            NewsletterPlanner().plan(nl)
     return redirect("escalated:admin_newsletters_show", newsletter_id=nl.id)
 
 
@@ -281,7 +284,10 @@ def destroy(request, newsletter_id: int):
     if denied := guard_manage(request):
         return denied
     nl = get_object_or_404(Newsletter, pk=newsletter_id)
-    if nl.status != "draft":
-        return abort_422("Only drafts can be deleted")
-    nl.delete()
+    # Checked on the locked row: it may have started sending since it was loaded.
+    with transaction.atomic(using=router.db_for_write(Newsletter)):
+        nl = get_object_or_404(Newsletter.objects.select_for_update(), pk=newsletter_id)
+        if nl.status != "draft":
+            return abort_422("Only drafts can be deleted")
+        nl.delete()
     return redirect("escalated:admin_newsletters_index")

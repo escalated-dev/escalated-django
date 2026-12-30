@@ -255,7 +255,7 @@ DEFAULTS = {
     "ALLOW_PRIVATE_WEBHOOK_URLS": False,
     # SDK plugin bridge (Node.js runtime) — opt-in
     "SDK_ENABLED": False,
-    "RUNTIME_COMMAND": "node node_modules/@escalated-dev/plugin-runtime/dist/index.js",
+    "RUNTIME_COMMAND": "node node_modules/@escalated-dev/plugin-runtime/build/bin/escalated-plugins.js",
     "RUNTIME_CWD": None,  # Defaults to settings.BASE_DIR at runtime
     # Newsletters (opt-in; routes register only when True)
     "enable_newsletters": False,

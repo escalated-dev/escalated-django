@@ -62,7 +62,9 @@ def test_first_recipient():
 
 
 @pytest.mark.parametrize(
-    "value", ["a" + " " * 200000 + "x<", "<" * 200000, "(" * 200000, '"' * 200001, "a@b," * 50000, '<"' + "\\" * 200000]
+    "value",
+    ["a" + " " * 200000 + "x<", "<" * 200000, "(" * 200000, '"' * 200001, "a@b," * 50000, '<"' + "\\" * 200000],
+    ids=["spaces", "angles", "parentheses", "quotes", "addresses", "backslashes"],  # Windows limits their length.
 )
 def test_long_values_are_read_in_one_pass(value):
     address_parser.sender(value)

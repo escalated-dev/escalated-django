@@ -9,13 +9,17 @@ waiting for a response to our own request.
 
 import json
 import logging
-import select
+import queue
+import threading
 import time
 
 logger = logging.getLogger("escalated.bridge")
 
 # Maximum message size: 10 MB
 MAX_MESSAGE_SIZE = 10 * 1024 * 1024
+
+# Lines read from the runtime and not handled yet
+MAX_WAITING_LINES = 1000
 
 
 class JsonRpcError(RuntimeError):
@@ -24,6 +28,10 @@ class JsonRpcError(RuntimeError):
     def __init__(self, message: str, code: int = 0):
         super().__init__(message)
         self.code = code
+
+
+class JsonRpcTimeout(RuntimeError):
+    """Raised when the runtime does not answer a call in time."""
 
 
 class JsonRpcClient:
@@ -48,6 +56,14 @@ class JsonRpcClient:
         self._stdin = proc_stdin
         self._stdout = proc_stdout
         self._next_id = 1
+        # Calls being waited for, innermost last: a ctx.emit nests one in another.
+        self._waiting: list[int] = []
+        self._answers: dict[int, dict] = {}
+        # A thread reads stdout, so a wait can time out on every platform and
+        # lines that arrive together are all seen.
+        self._lines: queue.Queue = queue.Queue(maxsize=MAX_WAITING_LINES)
+        self._closed = False
+        threading.Thread(target=self._read_stdout, name="escalated-plugin-stdout", daemon=True).start()
 
     # ------------------------------------------------------------------
     # Public API
@@ -79,8 +95,10 @@ class JsonRpcClient:
 
         Raises
         ------
+        JsonRpcTimeout
+            When no answer arrives in time.
         RuntimeError
-            On timeout, connection loss, or protocol error.
+            On connection loss or protocol error.
         JsonRpcError
             When the runtime returns a JSON-RPC error object.
         """
@@ -96,8 +114,17 @@ class JsonRpcClient:
             },
             ensure_ascii=False,
         )
-        self._write_line(message)
-        return self._wait_for_response(msg_id, timeout_seconds, ctx_handler)
+        self._waiting.append(msg_id)
+        try:
+            self._write_line(message)
+            return self._wait_for_response(msg_id, timeout_seconds, ctx_handler)
+        finally:
+            self._waiting.remove(msg_id)
+            self._answers.pop(msg_id, None)
+
+    def close(self) -> None:
+        """Stop reading from the runtime."""
+        self._closed = True
 
     def notify(self, method: str, params: dict) -> None:
         """Send a JSON-RPC notification (no response expected)."""
@@ -127,30 +154,20 @@ class JsonRpcClient:
         )
         self._write_line(payload)
 
-    def read_line(self, timeout_seconds: int) -> str | None:
+    def read_line(self, timeout_seconds: float) -> str | None:
         """
         Read one newline-terminated line from the subprocess stdout.
 
         Returns None on timeout or EOF.  Raises RuntimeError if the line
         exceeds MAX_MESSAGE_SIZE.
         """
-        # Use select() on POSIX; fall back to a simple blocking read on
-        # platforms where select() does not support file objects (Windows).
         try:
-            ready, _, _ = select.select([self._stdout], [], [], timeout_seconds)
-            if not ready:
-                return None
-        except (OSError, ValueError):
-            # select() is not available for this file object (e.g. Windows pipes).
-            # Fall through to the blocking read below.
-            pass
-
-        try:
-            line = self._stdout.readline()
-        except OSError:
+            line = self._lines.get(timeout=max(timeout_seconds, 0))
+        except queue.Empty:
             return None
 
-        if not line:
+        if line is None:
+            self._lines.put(None)  # the end stays the end for the next read
             return None
 
         if len(line) > MAX_MESSAGE_SIZE:
@@ -162,18 +179,40 @@ class JsonRpcClient:
     # Private helpers
     # ------------------------------------------------------------------
 
+    def _read_stdout(self) -> None:
+        """Queue the runtime's lines, then None once its output ends."""
+        try:
+            for line in iter(self._stdout.readline, ""):
+                if not self._queue_line(line):
+                    return
+        except (OSError, ValueError):
+            pass
+        self._queue_line(None)
+
+    def _queue_line(self, line: str | None) -> bool:
+        while not self._closed:
+            try:
+                self._lines.put(line, timeout=1)
+                return True
+            except queue.Full:
+                continue
+        return False
+
     def _wait_for_response(self, expected_id: int, timeout_seconds: int, ctx_handler) -> object:
         """Block until we receive the response for expected_id."""
         deadline = time.monotonic() + timeout_seconds
 
         while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise RuntimeError(f"JSON-RPC timeout waiting for response to request #{expected_id}")
+            # Answered while a call nested in this one was waiting.
+            if expected_id in self._answers:
+                return self._result(self._answers.pop(expected_id))
 
-            line = self.read_line(int(remaining) + 1)
+            remaining = deadline - time.monotonic()
+            line = self.read_line(remaining) if remaining > 0 else None
 
             if line is None:
+                if time.monotonic() >= deadline:
+                    raise JsonRpcTimeout(f"JSON-RPC timeout waiting for response to request #{expected_id}")
                 raise RuntimeError(f"JSON-RPC connection lost waiting for response to request #{expected_id}")
 
             if line == "":
@@ -202,27 +241,43 @@ class JsonRpcClient:
                 msg_id = int(decoded["id"])
 
                 if msg_id == expected_id:
-                    if "error" in decoded:
-                        err = decoded["error"]
-                        raise JsonRpcError(
-                            err.get("message", "unknown error"),
-                            code=int(err.get("code", 0)),
-                        )
-                    return decoded.get("result")
+                    return self._result(decoded)
 
-                # Response to a different in-flight request — should not
-                # happen in the synchronous single-threaded model.
+                if msg_id in self._waiting:
+                    self._answers[msg_id] = decoded
+                    continue
+
+                # The late answer of a call that timed out.
                 logger.warning(
                     "Escalated PluginBridge: unexpected response id (expected %s, got %s)",
                     expected_id,
                     msg_id,
                 )
 
+    @staticmethod
+    def _result(decoded: dict) -> object:
+        if "error" in decoded:
+            err = decoded["error"]
+            raise JsonRpcError(
+                err.get("message", "unknown error"),
+                code=int(err.get("code", 0)),
+            )
+        return decoded.get("result")
+
     def _handle_incoming_request(self, message: dict, ctx_handler) -> None:
         """Dispatch a ctx.* request from the runtime and send the response."""
         msg_id = message.get("id")
         method = message.get("method", "")
         params = message.get("params") or {}
+
+        # The runtime names the host call a ctx call serves. One of a call that
+        # timed out must not run in the next call's place, as its user.
+        serving = params.get("host_call_id")
+        if serving is not None and serving not in self._waiting and method != "ctx.log":
+            logger.warning("Escalated PluginBridge: refused '%s' of a call that has ended", method)
+            if msg_id is not None:
+                self.respond_error(int(msg_id), -32000, "The host call this belongs to has ended.")
+            return
 
         try:
             result = ctx_handler(method, params)

@@ -517,7 +517,7 @@ class _PluginBridge:
         self.calls.append(request)
         return {"ok": True}
 
-    def call_webhook(self, plugin, method, path, body, headers):
+    def call_webhook(self, plugin, method, path, body, headers, transport=None):
         self.calls.append({"headers": headers})
         return {"ok": True}
 

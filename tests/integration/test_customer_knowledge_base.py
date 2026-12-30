@@ -10,6 +10,7 @@ import json
 import pytest
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.connection import ConnectionDoesNotExist
 
 from escalated.models import Article, ArticleCategory, EscalatedSetting
 from tests.factories import UserFactory
@@ -175,3 +176,13 @@ def test_simultaneous_votes_all_count(kb):
     second.mark_helpful()
 
     assert second.helpful_count == 2
+
+
+def test_a_vote_stays_on_the_articles_own_database(kb):
+    article = Article.objects.first()
+    article._state.db = "elsewhere"
+
+    with pytest.raises(ConnectionDoesNotExist):
+        article.mark_helpful()
+
+    assert type(article).objects.get(pk=article.pk).helpful_count == 0

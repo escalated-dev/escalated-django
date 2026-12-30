@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from django.core.management import CommandError, call_command
+from django.db import connection
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -242,3 +243,44 @@ def test_a_newsletter_that_cannot_be_started_does_not_hold_up_the_rest(newslette
     bad.refresh_from_db()
     good.refresh_from_db()
     assert (bad.status, good.status) == ("scheduled", "sending")
+
+
+def test_a_newsletter_sent_at_once_is_saved_together_with_its_deliveries(client, target_list):
+    editor(client, "newsletters.manage", "newsletters.send")
+    form = {
+        "subject": "Now",
+        "from_email": "f@example.com",
+        "target_list_id": target_list.id,
+        "body_markdown": "hi",
+        "status": "sending",
+    }
+    # Until it is planned, no other connection may see it as sending.
+    with (
+        patch("escalated.views.newsletter_admin.mail_configured", return_value=True),
+        patch.object(NewsletterPlanner, "plan", side_effect=RuntimeError("stopped")),
+        pytest.raises(RuntimeError, match="stopped"),
+    ):
+        client.post(reverse("escalated:admin_newsletters_index"), json.dumps(form), content_type="application/json")
+
+    assert not Newsletter.objects.exists()
+
+
+def test_a_newsletter_that_starts_sending_meanwhile_is_not_deleted(client, newsletter):
+    editor(client, "newsletters.manage")
+    nl = newsletter("draft")
+    started = []
+
+    def start_after_it_is_loaded(execute, sql, params, many, context):
+        result = execute(sql, params, many, context)
+        if not started and sql.startswith("SELECT") and f'FROM "{Newsletter._meta.db_table}"' in sql.replace("`", '"'):
+            started.append(True)
+            with connection.cursor() as cursor:
+                cursor.execute(f"UPDATE {Newsletter._meta.db_table} SET status = 'sending'")
+        return result
+
+    with connection.execute_wrapper(start_after_it_is_loaded):
+        response = client.delete(reverse("escalated:admin_newsletters_show", args=[nl.pk]))
+
+    assert started
+    assert response.status_code == 422
+    assert Newsletter.objects.filter(pk=nl.pk).exists()

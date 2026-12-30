@@ -224,8 +224,10 @@ class InboundEmailService:
                 inbound.mark_processed(inbound.ticket, inbound.reply)
         except Exception as exc:
             # Not when another worker has taken the record over since.
-            if InboundEmail.objects.filter(pk=inbound.pk, updated_at=inbound.updated_at).exists():
-                inbound.mark_failed(str(exc))
+            InboundEmail.objects.filter(
+                pk=inbound.pk, updated_at=inbound.updated_at, status=InboundEmail.Status.PENDING
+            ).update(status=InboundEmail.Status.FAILED, error_message=str(exc), updated_at=timezone.now())
+            inbound.refresh_from_db()
             logger.error(f"Failed to process inbound email from {message.from_email}: {exc}")
 
         return inbound
@@ -279,11 +281,13 @@ class InboundEmailService:
             inbound.refresh_from_db()
 
     @staticmethod
-    def _link(inbound: InboundEmail, ticket=None):
+    def _link(inbound: InboundEmail, ticket=None, reopen: bool = False):
         """
         An ``on_saved`` callback that names the new ticket, or reply on
         ``ticket``, on the record. When another worker has taken the record
-        over since, it raises, which undoes the new ticket or reply.
+        over since, it raises, which undoes the new ticket or reply. With
+        ``reopen`` the ticket is reopened along with the reply, so a worker that
+        dies right after does not leave the reply on a closed ticket.
         """
 
         def save(row):
@@ -296,6 +300,10 @@ class InboundEmailService:
             )
             if not held.update(**links):
                 raise InboundEmailTakenOver
+            if reopen:
+                Ticket.objects.filter(pk=ticket.pk, status=ticket.status).update(
+                    status=Ticket.Status.REOPENED, resolved_at=None, closed_at=None, updated_at=timezone.now()
+                )
             for name, value in links.items():
                 setattr(inbound, name, value)
 
@@ -424,20 +432,23 @@ class InboundEmailService:
 
     @staticmethod
     def _reopen_after_reply(driver, ticket, kind: str, causer):
+        """Reopen the ticket, if :meth:`_reopens` says so, with its activity and signals."""
+        if InboundEmailService._reopens(ticket, kind):
+            driver.transition_status(ticket, causer, Ticket.Status.REOPENED)
+
+    @staticmethod
+    def _reopens(ticket, kind: str) -> bool:
         """
-        Reopen a resolved or closed ticket after an emailed reply, as
+        Whether an emailed reply reopens a resolved or closed ticket, as
         reopen_on_reply says for this kind of reply ("requester" or "agent"):
         always (resolved or closed), resolved_only, or never.
         """
         mode = inbound_email_settings.reopen_on_reply(kind)
         if mode == inbound_email_settings.REOPEN_ALWAYS:
-            reopen = ticket.status in (Ticket.Status.RESOLVED, Ticket.Status.CLOSED)
-        elif mode == inbound_email_settings.REOPEN_RESOLVED_ONLY:
-            reopen = ticket.status == Ticket.Status.RESOLVED
-        else:
-            reopen = False
-        if reopen:
-            driver.transition_status(ticket, causer, Ticket.Status.REOPENED)
+            return ticket.status in (Ticket.Status.RESOLVED, Ticket.Status.CLOSED)
+        if mode == inbound_email_settings.REOPEN_RESOLVED_ONLY:
+            return ticket.status == Ticket.Status.RESOLVED
+        return False
 
     # ----- Agent reply by email -----
 
@@ -533,7 +544,9 @@ class InboundEmailService:
                 "body": body,
                 "is_internal_note": is_note,
                 "metadata": {"source": "inbound_email", "message_id": message.message_id},
-                "on_saved": InboundEmailService._link(inbound, ticket),
+                "on_saved": InboundEmailService._link(
+                    inbound, ticket, reopen=not is_note and InboundEmailService._reopens(ticket, "agent")
+                ),
             },
         )
         InboundEmailService._handle_attachments(reply, message.attachments)
@@ -825,7 +838,9 @@ class InboundEmailService:
                 "source": "inbound_email",
                 "message_id": message.message_id,
             },
-            "on_saved": InboundEmailService._link(inbound, ticket),
+            "on_saved": InboundEmailService._link(
+                inbound, ticket, reopen=InboundEmailService._reopens(ticket, "requester")
+            ),
         }
 
         reply = driver.add_reply(ticket, user, reply_data)

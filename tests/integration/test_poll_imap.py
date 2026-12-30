@@ -1,3 +1,4 @@
+import contextlib
 import imaplib
 from datetime import timedelta
 from io import StringIO
@@ -6,7 +7,7 @@ from unittest.mock import patch
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import OperationalError
+from django.db import OperationalError, connection
 from django.utils import timezone
 
 from escalated.mail.adapters.imap import IMAPAdapter
@@ -187,7 +188,7 @@ def test_mail_the_server_does_not_hand_over_stays_unread(mailbox, monkeypatch):
     mailbox.seen, mailbox.fetched = [], []
     monkeypatch.setattr(IMAPAdapter, "REFUSED_LIMIT", 2)
     poll()
-    assert mailbox.fetched == [b"1", b"2"]
+    assert mailbox.fetched == [b"3", b"1"]  # On from where the last poll stopped.
 
 
 def make_stale():
@@ -200,9 +201,9 @@ def test_a_database_error_leaves_the_mail_unread_and_records_nothing(mailbox):
     assert mailbox.seen == []
     assert not InboundEmail.objects.exists()
 
-    poll(limit=1)
-    assert mailbox.seen == [b"1"]
-    assert Ticket.objects.count() == 1
+    poll()
+    assert mailbox.seen == [b"2", b"3", b"1"]
+    assert Ticket.objects.count() == 3
 
 
 @pytest.mark.parametrize("is_reply", [False, True])
@@ -247,3 +248,52 @@ def test_a_server_that_does_not_mark_mail_read_is_reported(mailbox):
 
     assert "did not mark 3 message(s) read" in output
     assert Ticket.objects.count() == 3
+
+
+def test_mail_that_stays_unread_does_not_block_the_mail_behind_it(mailbox):
+    mailbox.read_only = True
+    fetched = []
+    for new in (None, b"4", None, None, None):
+        if new:
+            mailbox.messages[new] = mail("Fourth", "<4@x>")
+        with contextlib.suppress(CommandError):
+            poll(limit=1)
+        fetched.append(mailbox.fetched[-1])
+
+    # Up to the newest there was when the pass began, then from the oldest.
+    assert fetched == [b"1", b"2", b"3", b"1", b"2"]
+
+
+def test_a_reply_saved_before_a_crash_reopens_its_ticket(mailbox):
+    ticket = Ticket.objects.create(subject="T", description="D", guest_email="jane@example.com", status="closed")
+    mailbox.messages = {b"1": mail(f"Re: [{ticket.reference}]", "<1@x>")}
+
+    class Killed(BaseException):
+        pass
+
+    with patch.object(InboundEmailService, "_reopen_after_reply", side_effect=Killed), pytest.raises(Killed):
+        poll()
+
+    ticket.refresh_from_db()
+    assert (Reply.objects.count(), ticket.status) == (1, "reopened")
+
+
+def test_a_failure_is_not_recorded_over_another_workers_claim(mailbox):
+    mailbox.messages = {b"1": mail("First", "<1@x>")}
+    taken = []
+
+    def take_over(execute, sql, params, many, context):
+        # Another worker claims the record just before the failure is written.
+        if not taken and sql.startswith("UPDATE") and "failed" in params:
+            taken.append(True)
+            InboundEmail.objects.update(updated_at=timezone.now() + timedelta(minutes=1))
+        return execute(sql, params, many, context)
+
+    with (
+        patch.object(InboundEmailService, "_process_message", side_effect=ValueError("broken")),
+        connection.execute_wrapper(take_over),
+    ):
+        poll()
+
+    assert taken
+    assert InboundEmail.objects.get().status == "pending"

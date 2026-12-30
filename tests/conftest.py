@@ -25,6 +25,12 @@ from tests.factories import (
 )
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _load_urls():
+    """Build the URLs from the suite's settings, not from those of the first test that needs them."""
+    import tests.urls  # noqa: F401
+
+
 @pytest.fixture(autouse=True)
 def _isolate_cache():
     """Rate-limit counters live in the cache; never let them leak between tests."""

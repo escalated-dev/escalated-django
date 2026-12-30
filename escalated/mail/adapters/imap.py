@@ -7,6 +7,8 @@ import logging
 import re
 from email import policy
 
+from django.core.cache import cache
+
 from escalated.conf import get_setting
 from escalated.mail import address_parser, sender_authentication
 from escalated.mail.adapters.base import BaseAdapter
@@ -111,6 +113,11 @@ class IMAPAdapter(BaseAdapter):
         in the mailbox. One the server does not hand over is passed as None
         with MessageNotDownloaded and stays unread.
 
+        After a poll that did not get through all of them, the next one goes on
+        with the messages after it, up to the newest there was when this pass
+        began, and then turns to the oldest again. So mail that stays unread
+        cannot keep a poll from the mail behind it.
+
         A lost connection raises and leaves the remaining messages unread. A
         server that refuses to mark messages read raises after the last one.
 
@@ -137,40 +144,55 @@ class IMAPAdapter(BaseAdapter):
                 logger.debug("No unread messages found in IMAP mailbox")
                 return 0
 
-            uids = found[0].split()
+            uids = sorted(found[0].split(), key=int)
             logger.info(f"Found {len(uids)} unread message(s) in IMAP mailbox")
+
+            position_key = f"escalated.imap-position.{self._account_digest(mailbox, validity)}"
+            position, newest = cache.get(position_key) or (0, 0)
+            ahead = [uid for uid in uids if position < int(uid) <= newest]
+            order = ahead + [uid for uid in uids if not position < int(uid) <= newest]
+            last = None
 
             refused = []
             taken = not_downloaded = 0
-            for uid in uids:
-                if taken == limit or not_downloaded == self.REFUSED_LIMIT:
-                    break
-                number = uid.decode("ascii", "replace")
-                mailbox_id = f"IMAP UID {number}" + (f", UIDVALIDITY {validity}" if validity else "")
-                message = error = None
-                # PEEK leaves the message unread. A lost connection is not
-                # this message's fault, so it is not caught here.
-                status, parts = conn.uid("FETCH", uid, "(BODY.PEEK[])")
-                raw = next((part[1] for part in parts or [] if isinstance(part, tuple)), None)
-                if status != "OK" or raw is None:
-                    not_downloaded += 1
-                    handle(None, MessageNotDownloaded("The message could not be downloaded."), mailbox_id)
-                    continue
-                taken += 1
-                try:
-                    if isinstance(raw, bytes):
-                        raw = raw.decode("utf-8", errors="replace")
-                    message = self._parse_raw_email(raw)
-                    if validity and not (message.message_id or "").strip():
-                        # Lets two polls that see the message make one ticket of it.
-                        message.message_id = self._mailbox_message_id(mailbox, validity, number)
-                except Exception as exc:  # noqa: BLE001 - any parser error means an unreadable message
-                    error = exc
+            try:
+                for uid in order:
+                    if taken == limit or not_downloaded == self.REFUSED_LIMIT:
+                        break
+                    last = uid
+                    number = uid.decode("ascii", "replace")
+                    mailbox_id = f"IMAP UID {number}" + (f", UIDVALIDITY {validity}" if validity else "")
+                    message = error = None
+                    # PEEK leaves the message unread. A lost connection is not
+                    # this message's fault, so it is not caught here.
+                    status, parts = conn.uid("FETCH", uid, "(BODY.PEEK[])")
+                    raw = next((part[1] for part in parts or [] if isinstance(part, tuple)), None)
+                    if status != "OK" or raw is None:
+                        not_downloaded += 1
+                        handle(None, MessageNotDownloaded("The message could not be downloaded."), mailbox_id)
+                        continue
+                    taken += 1
+                    try:
+                        if isinstance(raw, bytes):
+                            raw = raw.decode("utf-8", errors="replace")
+                        message = self._parse_raw_email(raw)
+                        if validity and not (message.message_id or "").strip():
+                            # Lets two polls that see the message make one ticket of it.
+                            message.message_id = self._mailbox_message_id(mailbox, validity, number)
+                    except Exception as exc:  # noqa: BLE001 - any parser error means an unreadable message
+                        error = exc
 
-                if handle(message, error, mailbox_id):
-                    status, answer = conn.uid("STORE", uid, "+FLAGS", "(\\Seen)")
-                    if status != "OK":
-                        refused.append(f"{number}: {answer}")
+                    if handle(message, error, mailbox_id):
+                        status, answer = conn.uid("STORE", uid, "+FLAGS", "(\\Seen)")
+                        if status != "OK":
+                            refused.append(f"{number}: {answer}")
+            finally:
+                # Also when a message ends the connection each time it is fetched.
+                if last == order[-1]:
+                    cache.delete(position_key)
+                elif last is not None:
+                    newest = newest if last in ahead else int(uids[-1])
+                    cache.set(position_key, (int(last), newest), 7 * 24 * 60 * 60)
 
             if refused:
                 raise imaplib.IMAP4.error(f"The server did not mark {len(refused)} message(s) read ({refused[0]})")
@@ -192,9 +214,13 @@ class IMAPAdapter(BaseAdapter):
     @staticmethod
     def _mailbox_message_id(mailbox: str, validity: str, uid: str) -> str:
         """A stand-in Message-ID for a message that has none, the same each time it is fetched."""
-        account = "\n".join([str(get_setting("IMAP_HOST")).lower(), str(get_setting("IMAP_USERNAME")), mailbox])
-        digest = hashlib.sha256(account.encode("utf-8")).hexdigest()[:16]
+        digest = IMAPAdapter._account_digest(mailbox)[:16]
         return f"<{validity}.{uid}.{digest}@imap.invalid>"
+
+    @staticmethod
+    def _account_digest(mailbox: str, *more) -> str:
+        account = [str(get_setting("IMAP_HOST")).lower(), str(get_setting("IMAP_USERNAME")), mailbox]
+        return hashlib.sha256("\n".join([*account, *map(str, more)]).encode("utf-8")).hexdigest()
 
     def _parse_raw_email(self, raw_email: str) -> InboundMessage:
         """

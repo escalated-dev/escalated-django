@@ -9,7 +9,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.core.serializers.json import DjangoJSONEncoder
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import models, router
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -1852,8 +1852,11 @@ class Article(models.Model):
 
     def _count_vote(self, field):
         # Added up in the database, so simultaneous votes all count.
-        type(self).objects.filter(pk=self.pk).update(**{field: models.F(field) + 1, "updated_at": timezone.now()})
-        self.refresh_from_db(fields=[field, "updated_at"])
+        db = router.db_for_write(type(self), instance=self)
+        type(self).objects.using(db).filter(pk=self.pk).update(
+            **{field: models.F(field) + 1, "updated_at": timezone.now()}
+        )
+        self.refresh_from_db(using=db, fields=[field, "updated_at"])
 
 
 # ---------------------------------------------------------------------------

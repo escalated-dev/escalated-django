@@ -158,6 +158,11 @@ class ContextHandler:
         self.current_plugin: str = ""
         self._bridge = None  # set by PluginBridge after construction
         self._acting_user = None
+        # The plugins the call being served was sent to; the bridge sets it
+        # around each call. None is for a handler used without a bridge.
+        self.serving: list[str] | None = None
+        # Whether the runtime names the host call each ctx call serves.
+        self.host_call_ids = False
 
     def set_bridge(self, bridge) -> None:
         self._bridge = bridge
@@ -231,6 +236,15 @@ class ContextHandler:
         handler = handlers.get(method)
         if handler is None:
             raise RuntimeError(f"Unknown ctx method: {method}")
+
+        if self.serving is not None:
+            # A plugin acts only as itself, and only in a call it was sent.
+            # Without a name it is the one plugin that was called.
+            plugin = params.get("plugin") or (self.serving[0] if len(self.serving) == 1 else None)
+            if plugin in self.serving:
+                params = {**params, "plugin": plugin}
+            elif method != "ctx.log":
+                raise RuntimeError(f"{method} does not belong to a plugin this call was sent to.")
 
         return handler(params)
 
@@ -836,6 +850,9 @@ class ContextHandler:
         badge), or None -- outside such a call, and always for cron.
         """
         user = self._acting_user
+        # Made outside any host call, by a timer the plugin started.
+        if self.host_call_ids and params.get("host_call_id") is None:
+            return None
         if user is None:
             return None
         return {
