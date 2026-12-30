@@ -7,6 +7,16 @@ All notable changes to this project will be documented in this file.
 ### Security
 
 - The chat widget keeps only known-safe HTML elements and attributes in replies and knowledge base articles. The bundle is built from `@escalated-dev/escalated` 0.12.16.
+- Turning two-factor off needs an authenticator or recovery code. Attempts count towards the sign-in challenge's limit.
+- A recovery code can be used only once, also by two sign-ins at the same moment.
+
+### Fixed
+
+- A two-factor or recovery code with non-ASCII characters other than spaces is refused as not valid. It caused a server error.
+
+### Upgrading
+
+- Update the published UI assets together with this version. Older ones do not ask for the code that turning two-factor off now needs.
 
 ## [0.8.5] - 2026-12-19
 

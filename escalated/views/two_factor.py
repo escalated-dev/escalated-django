@@ -13,6 +13,8 @@ import logging
 
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
+from django.db import router, transaction
+from django.db.models import F
 from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -74,6 +76,7 @@ def settings_two_factor(request):
         "enabled": bool(two_factor and two_factor.is_confirmed()),
         "pending": bool(two_factor and not two_factor.is_confirmed()),
         "required": TwoFactorService.required(),
+        "disable_requires_code": True,
         "flash": request.session.pop(FLASH_SESSION_KEY, {}),
         "errors": request.session.pop(ERRORS_SESSION_KEY, {}),
     }
@@ -129,14 +132,85 @@ def two_factor_confirm(request):
 @feature_required("two_factor")
 @login_required
 def two_factor_disable(request):
+    """Turn two-factor off. A confirmed enrolment needs an authenticator or recovery code."""
     if not _staff(request):
         return HttpResponseForbidden("Agent access required.")
     if request.method != "POST":
         return HttpResponse(status=405)
-    TwoFactor.objects.filter(user=request.user).delete()
+    if _throttled(request):
+        return _too_many_attempts()
+
+    data = _data(request)
+    errors = None
+    # One transaction, so a code is not used up when the removal fails.
+    database = router.db_for_write(TwoFactor)
+    with transaction.atomic(using=database):
+        # Locked: an unfinished setup may be confirmed at this moment. Written
+        # first: SQLite has no row locks, and there the write makes others wait.
+        own = TwoFactor.objects.filter(user=request.user)
+        own.update(user_id=F("user_id"))
+        two_factor = own.select_for_update().first()
+        if two_factor:
+            removal = TwoFactor.objects.filter(pk=two_factor.pk)
+            if two_factor.is_confirmed():
+                errors = _use_code(request, two_factor, data.get("code"), data.get("recovery_code"), "disable")
+            else:
+                # Not every database locks rows, so a setup confirmed since is left alone.
+                removal = removal.filter(confirmed_at__isnull=True)
+            if not errors and not removal.delete()[0]:
+                transaction.set_rollback(True, using=database)
+                errors = {"code": "Two-factor authentication has just changed. Reload the page and try again."}
+    if errors:
+        if _wants_json(request):
+            return _invalid_code(errors)
+        return _back(request, errors=errors)
+
     if _wants_json(request):
         return JsonResponse({"enabled": False})
     return _back(request, flash={"success": "Two-factor authentication disabled."})
+
+
+# ---- Codes ---------------------------------------------------------------------
+
+
+def _throttled(request):
+    """Attempts per user, shared by the challenge and turning two-factor off."""
+    bucket = int(timezone.now().timestamp()) // VERIFY_WINDOW
+    key = f"escalated:two_factor_verify:{request.user.pk}:{bucket}"
+    if cache.add(key, 1, VERIFY_WINDOW + 5):
+        return False
+    try:
+        hits = cache.incr(key)
+    except ValueError:
+        cache.set(key, 1, VERIFY_WINDOW + 5)
+        hits = 1
+    return hits > VERIFY_LIMIT
+
+
+def _too_many_attempts():
+    response = HttpResponse("Too many attempts. Please try again later.", status=429)
+    response["Retry-After"] = str(VERIFY_WINDOW)
+    return response
+
+
+def _use_code(request, enrolment, code, recovery, action):
+    """Use up a submitted code or recovery code. The field errors when it is missing or not valid, else None."""
+    service = TwoFactorService()
+    code, recovery = code or "", recovery or ""
+    if not isinstance(recovery, str) or recovery.strip():
+        field, message = "recovery_code", "That recovery code is not valid."
+        passed = isinstance(recovery, str) and len(recovery) <= 64 and service.use_recovery_code(enrolment, recovery)
+    else:
+        field, message = "code", "That code is not valid."
+        passed = isinstance(code, str) and len(code) <= 16 and service.verify_and_consume(enrolment, code)
+    if passed:
+        return None
+    logger.info("Escalated: two-factor %s failed for user %s", action, request.user.pk)
+    return {field: message}
+
+
+def _invalid_code(errors):
+    return JsonResponse({"message": next(iter(errors.values())), "errors": errors}, status=422)
 
 
 # ---- Challenge -----------------------------------------------------------------
@@ -153,19 +227,6 @@ def _leave(request, intended=None):
     if request.method != "GET":
         response.status_code = 303
     return response
-
-
-def _throttled(request):
-    bucket = int(timezone.now().timestamp()) // VERIFY_WINDOW
-    key = f"escalated:two_factor_verify:{request.user.pk}:{bucket}"
-    if cache.add(key, 1, VERIFY_WINDOW + 5):
-        return False
-    try:
-        hits = cache.incr(key)
-    except ValueError:
-        cache.set(key, 1, VERIFY_WINDOW + 5)
-        hits = 1
-    return hits > VERIFY_LIMIT
 
 
 @feature_required("two_factor")
@@ -186,27 +247,17 @@ def challenge(request):
         return render_page(request, "Escalated/Auth/TwoFactorChallenge", props=props)
 
     if _throttled(request):
-        response = HttpResponse("Too many attempts. Please try again later.", status=429)
-        response["Retry-After"] = str(VERIFY_WINDOW)
-        return response
+        return _too_many_attempts()
     if enrolment is None:
         return _leave(request)
 
     data = _data(request)
-    recovery = str(data.get("recovery_code") or "")
-    code = str(data.get("code") or "")
-    service = TwoFactorService()
-    if recovery.strip():
-        field, passed = "recovery_code", len(recovery) <= 64 and service.use_recovery_code(enrolment, recovery)
-    else:
-        field, passed = "code", len(code) <= 16 and service.verify_and_consume(enrolment, code)
-
-    if not passed:
-        logger.info("Escalated: two-factor challenge failed for user %s", request.user.pk)
-        message = "That recovery code is not valid." if field == "recovery_code" else "That code is not valid."
+    code, recovery = str(data.get("code") or ""), str(data.get("recovery_code") or "")
+    errors = _use_code(request, enrolment, code, recovery, "challenge")
+    if errors:
         if _wants_json(request):
-            return JsonResponse({"message": message, "errors": {field: message}}, status=422)
-        request.session[ERRORS_SESSION_KEY] = {field: message}
+            return _invalid_code(errors)
+        request.session[ERRORS_SESSION_KEY] = errors
         response = redirect(reverse("escalated:two_factor_challenge"))
         response.status_code = 303
         return response
