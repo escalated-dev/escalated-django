@@ -11,11 +11,7 @@ Escalated supports framework-agnostic plugins built with the [Plugin SDK](https:
 
 ### Installing Plugins
 
-```bash
-npm install @escalated-dev/plugin-runtime
-npm install @escalated-dev/plugin-slack
-npm install @escalated-dev/plugin-jira
-```
+The runtime and the plugins are not on npm yet. Build them from their GitHub releases and install the packages in your project, as the [runtime installation guide](https://github.com/escalated-dev/escalated-plugin-runtime/blob/master/docs/installation.md) shows.
 
 ### Enabling SDK Plugins
 
@@ -88,9 +84,7 @@ project.
 
 **1. Install the runtime**
 
-```bash
-npm install @escalated-dev/plugin-runtime
-```
+See [Installing Plugins](#installing-plugins).
 
 **2. Enable the bridge in settings**
 
