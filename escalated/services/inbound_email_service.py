@@ -436,14 +436,17 @@ class InboundEmailService:
 
     @staticmethod
     def _reopen_after_reply(driver, ticket, kind: str, causer, inbound: InboundEmail):
-        """Log and announce that :meth:`_link` reopened the ticket along with the reply."""
+        """
+        Log and announce, once, that :meth:`_link` reopened the ticket along
+        with the reply. The driver does so before the reply's own signals.
+        """
         if inbound.reply_id is None:
             # A driver that keeps replies elsewhere: nothing was reopened yet.
             if InboundEmailService._reopens(ticket, kind):
                 driver.transition_status(ticket, causer, Ticket.Status.REOPENED)
         elif getattr(inbound, "reopened_from", None):
-            ticket.refresh_from_db(using=router.db_for_write(Ticket))
-            driver.status_changed(ticket, causer, inbound.reopened_from, Ticket.Status.REOPENED)
+            old_status, inbound.reopened_from = inbound.reopened_from, None
+            driver.status_changed(ticket, causer, old_status, Ticket.Status.REOPENED)
 
     @staticmethod
     def _reopens(ticket, kind: str) -> bool:
@@ -556,6 +559,7 @@ class InboundEmailService:
                 "on_saved": InboundEmailService._link(
                     inbound, ticket, reopen=not is_note and InboundEmailService._reopens(ticket, "agent")
                 ),
+                "after_saved": lambda: InboundEmailService._reopen_after_reply(driver, ticket, "agent", agent, inbound),
             },
         )
         InboundEmailService._handle_attachments(reply, message.attachments)
@@ -850,6 +854,7 @@ class InboundEmailService:
             "on_saved": InboundEmailService._link(
                 inbound, ticket, reopen=InboundEmailService._reopens(ticket, "requester")
             ),
+            "after_saved": lambda: InboundEmailService._reopen_after_reply(driver, ticket, "requester", user, inbound),
         }
 
         reply = driver.add_reply(ticket, user, reply_data)

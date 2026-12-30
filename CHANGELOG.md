@@ -35,7 +35,7 @@ All notable changes to this project will be documented in this file.
 - Inbound mail webhooks answer 500 on a temporary database error and 503 while the same message is still being processed, so the mail provider tries again. The mail was recorded as failed before.
 - Mail that the IMAP server does not hand over stays unread for a later poll.
 - Plugins built with the plugin SDK load. Before, the bridge did not read the runtime's plugin list, started it from a path that does not exist, and could not register their endpoints and webhooks. Those can set the status and headers of their response and get path parameters, the query string, headers, the raw body and the client address.
-- An SDK plugin can use the bridge only as itself, not in another plugin's name.
+- An SDK plugin can use the bridge only as itself, not in another plugin's name. What it does on a timer is done as no user.
 - A deactivated SDK plugin no longer runs: no hooks, filters, cron, badges, pages, endpoints or webhooks.
 - Threads of one process take turns calling SDK plugins, so a plugin call never runs as another request's user. A plugin that does not answer in time no longer blocks the process on Windows, and its late answer is ignored.
 - What SDK plugins write to stderr goes to the `escalated.bridge` log. A plugin that wrote a lot there stopped answering.
@@ -47,7 +47,7 @@ All notable changes to this project will be documented in this file.
 - A macro that assigns a ticket to a user who no longer exists is refused and changes nothing. It ran its other actions before.
 - Chats are routed only to active staff.
 - `dispatch_newsletters` with a read replica sends a newsletter as it was last saved. Inbound mail that is taken over from an interrupted worker is handled the same way.
-- An emailed reply and the reopening of its ticket are saved together. A workflow that runs on the reply no longer closes the ticket again.
+- An emailed reply and the reopening of its ticket are saved together. A workflow that runs on the reply no longer closes the ticket again. The reopening is announced before the reply.
 - A plugin runtime that stops reading what it is sent is stopped and started again. It blocked every later plugin call of the process.
 - `poll_imap` reports how many messages are really left unread.
 - A vote on an article is counted in the database the article was loaded from.

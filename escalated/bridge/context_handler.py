@@ -246,7 +246,15 @@ class ContextHandler:
             elif method != "ctx.log":
                 raise RuntimeError(f"{method} does not belong to a plugin this call was sent to.")
 
-        return handler(params)
+        # Made outside any host call, by a timer the plugin started: it is not
+        # served for the user of the call that happens to be running.
+        acting_user = self._acting_user
+        if self.host_call_ids and params.get("host_call_id") is None:
+            self._acting_user = None
+        try:
+            return handler(params)
+        finally:
+            self._acting_user = acting_user
 
     # ------------------------------------------------------------------
     # Config
@@ -850,9 +858,6 @@ class ContextHandler:
         badge), or None -- outside such a call, and always for cron.
         """
         user = self._acting_user
-        # Made outside any host call, by a timer the plugin started.
-        if self.host_call_ids and params.get("host_call_id") is None:
-            return None
         if user is None:
             return None
         return {

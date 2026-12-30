@@ -7,6 +7,7 @@ calls and version 1 of the HTTP contract.
 
 import base64
 import json
+import os
 import sys
 import threading
 import time
@@ -92,10 +93,12 @@ while True:
 def bridge(tmp_path, settings):
     script = tmp_path / "runtime.py"
     script.write_text(RUNTIME, encoding="utf-8")
+    command = f'"{sys.executable}" -X utf8 "{script}"'
     settings.ESCALATED = {
         **settings.ESCALATED,
         "SDK_ENABLED": True,
-        "RUNTIME_COMMAND": f'"{sys.executable}" -X utf8 "{script}"',
+        # With a second command a POSIX shell stays, and the runtime is its child.
+        "RUNTIME_COMMAND": command if os.name == "nt" else f"{command}; true",
         "RUNTIME_CWD": str(tmp_path),
     }
     with patch.object(PluginBridge, "_is_runtime_available", return_value=True):

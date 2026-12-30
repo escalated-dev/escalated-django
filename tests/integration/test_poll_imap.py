@@ -342,6 +342,30 @@ def test_a_workflow_on_the_reply_does_not_close_the_ticket_again(mailbox):
     assert (ticket.resolved_at, ticket.closed_at) == (None, None)
 
 
+def test_the_reopening_is_announced_before_the_reply(mailbox):
+    ticket = Ticket.objects.create(subject="T", description="D", guest_email="jane@example.com", status="closed")
+    Workflow.objects.create(
+        name="Start",
+        trigger_event="reply.created",
+        conditions={"all": []},
+        actions=[{"type": "change_status", "value": "in_progress"}],
+    )
+    mailbox.messages = {b"1": mail(f"Re: [{ticket.reference}]", "<1@x>")}
+
+    seen = []
+    signals.ticket_reopened.connect(reopened := lambda ticket, **kwargs: seen.append(("reopened", ticket.status)))
+    signals.reply_created.connect(replied := lambda **kwargs: seen.append("reply"))
+    try:
+        poll()
+    finally:
+        signals.ticket_reopened.disconnect(reopened)
+        signals.reply_created.disconnect(replied)
+
+    ticket.refresh_from_db()
+    assert seen == [("reopened", "reopened"), "reply"]
+    assert ticket.status == "in_progress"
+
+
 class LaggingReplica:
     """Sends reads of inbound emails to a replica, which does not exist here."""
 

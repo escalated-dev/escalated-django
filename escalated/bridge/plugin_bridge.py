@@ -27,6 +27,7 @@ unmodified value instead of being dropped.
 import logging
 import os
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -466,6 +467,7 @@ class PluginBridge:
                 encoding="utf-8",
                 errors="replace",
                 bufsize=1,  # line-buffered
+                start_new_session=True,  # POSIX: lets _teardown end its whole group
             )
         except OSError as exc:
             raise RuntimeError(f"Failed to spawn plugin runtime '{command}': {exc}") from exc
@@ -630,12 +632,14 @@ class PluginBridge:
                 if not blocked:
                     # The end of its input also ends a runtime a shell started.
                     self._process.stdin.close()
+                # One that does not read never sees that end, and terminate()
+                # may reach only the shell.
                 elif os.name == "nt":
-                    # One that does not read never sees that end, and
-                    # terminate() reaches only the shell here.
                     subprocess.run(
                         ["taskkill", "/T", "/F", "/PID", str(self._process.pid)], capture_output=True, timeout=10
                     )
+                else:
+                    os.killpg(self._process.pid, signal.SIGKILL)
             except Exception:
                 pass
             try:

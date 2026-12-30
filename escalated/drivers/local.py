@@ -196,6 +196,8 @@ class LocalDriver:
 
         ``data["on_saved"]`` (here and in create_ticket) is called with the new
         row in the transaction that saves it, before any signal.
+        ``data["after_saved"]`` is called after that transaction, still before
+        the reply's signals.
         """
         is_internal = data.get("is_internal_note", False)
         reply_type = Reply.Type.NOTE if is_internal else Reply.Type.REPLY
@@ -213,6 +215,8 @@ class LocalDriver:
             )
             if data.get("on_saved"):
                 data["on_saved"](reply)
+        if data.get("after_saved"):
+            data["after_saved"]()
 
         # Update ticket status based on who is replying
         if not is_internal and user is not None:
