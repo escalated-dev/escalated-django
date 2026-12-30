@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.8.8] - 2026-12-30
+
 ### Security
 
 - Plugin pages and endpoints ask for the two-factor challenge like the built-in screens. Public plugin webhooks do not.
