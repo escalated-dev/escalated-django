@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- The `locale` extra is gone. It named a package that is not on PyPI, so `pip install "escalated-django[locale]"` failed. Translations are bundled; the docs have the command to install another release of them.
+
 ## [0.8.8] - 2026-12-30
 
 ### Security
