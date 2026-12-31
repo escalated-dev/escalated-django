@@ -11,7 +11,6 @@ The original routes, which take ``session_id`` in the body, keep working.
 """
 
 import contextlib
-import json
 import time
 from datetime import timedelta
 from functools import wraps
@@ -23,12 +22,19 @@ from django.views.decorators.http import require_GET, require_POST
 
 from escalated import chat_tokens, guest_access
 from escalated.models import ChatSession, EscalatedSetting
+from escalated.request_data import load_json
 from escalated.services import agent_panel
 from escalated.services.chat_availability_service import ChatAvailabilityService
 from escalated.services.chat_routing_service import ChatRoutingService
 from escalated.services.chat_session_service import ChatNotWaiting, ChatSessionService
 from escalated.views import guest_verification
-from escalated.views.widget import _widget_enabled, active_department, chat_enabled, contract_validation_error
+from escalated.views.widget import (
+    _widget_enabled,
+    active_department,
+    chat_enabled,
+    contract_validation_error,
+    ticket_field_errors,
+)
 from escalated.widget_embed import WidgetMetadata
 
 # An agent counts as typing for this long after their last keystroke signal.
@@ -139,8 +145,8 @@ def _start(request):
         return None, None, _reject()
 
     try:
-        body = json.loads(request.body)
-    except (json.JSONDecodeError, ValueError):
+        body = load_json(request.body)
+    except ValueError:
         body = None
     if not isinstance(body, dict):
         return None, None, JsonResponse({"error": "Invalid JSON", "message": "Invalid JSON"}, status=400)
@@ -155,6 +161,7 @@ def _start(request):
         errors["name"] = "Name is required"
     if not email:
         errors["email"] = "Email is required"
+    errors.update(ticket_field_errors(name))
     department, department_error = active_department(body.get("department_id"))
     if department_error:
         errors["department_id"] = department_error
@@ -266,8 +273,8 @@ def _json_body(request):
     if not request.body:
         return {}
     try:
-        body = json.loads(request.body)
-    except (json.JSONDecodeError, ValueError):
+        body = load_json(request.body)
+    except ValueError:
         return None
     return body if isinstance(body, dict) else None
 
@@ -399,8 +406,8 @@ def send_message(request):
         return _reject()
 
     try:
-        body = json.loads(request.body)
-    except (json.JSONDecodeError, ValueError):
+        body = load_json(request.body)
+    except ValueError:
         return JsonResponse({"error": "Invalid JSON"}, status=400)
     if not isinstance(body, dict):
         return JsonResponse({"error": "Invalid JSON"}, status=400)
@@ -443,8 +450,8 @@ def update_typing(request):
         return _reject()
 
     try:
-        body = json.loads(request.body)
-    except (json.JSONDecodeError, ValueError):
+        body = load_json(request.body)
+    except ValueError:
         return JsonResponse({"error": "Invalid JSON"}, status=400)
     if not isinstance(body, dict):
         return JsonResponse({"error": "Invalid JSON"}, status=400)
@@ -471,8 +478,8 @@ def end_chat(request):
         return _reject()
 
     try:
-        body = json.loads(request.body)
-    except (json.JSONDecodeError, ValueError):
+        body = load_json(request.body)
+    except ValueError:
         return JsonResponse({"error": "Invalid JSON"}, status=400)
     if not isinstance(body, dict):
         return JsonResponse({"error": "Invalid JSON"}, status=400)
@@ -502,8 +509,8 @@ def rate_chat(request):
         return _reject()
 
     try:
-        body = json.loads(request.body)
-    except (json.JSONDecodeError, ValueError):
+        body = load_json(request.body)
+    except ValueError:
         return JsonResponse({"error": "Invalid JSON"}, status=400)
     if not isinstance(body, dict):
         return JsonResponse({"error": "Invalid JSON"}, status=400)

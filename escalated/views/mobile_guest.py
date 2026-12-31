@@ -246,7 +246,7 @@ def tickets(request):
     if department_id is not None:
         try:
             department = Department.objects.filter(pk=int(department_id)).first()
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             department = None
         if department is None:
             errors["department_id"] = "The selected department is invalid."

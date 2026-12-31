@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - A newsletter is no longer sent to a contact who opts out, is deleted, or whose address bounces or complains after sending has started. The delivery is marked suppressed. A deleted contact also stopped `dispatch_newsletters`.
+- Guest, widget, chat and customer requests with a department, priority, name or subject that cannot be used get a validation error, and a knowledge base category that does not exist shows no articles. Many of these answered 500, and the widget and ticket forms stored any priority. Characters in JSON requests that a database cannot store are replaced or left out.
 - The `locale` extra is gone. It named a package that is not on PyPI, so `pip install "escalated-django[locale]"` failed. Translations are bundled; the docs have the command to install another release of them.
 
 ## [0.8.8] - 2026-12-30
