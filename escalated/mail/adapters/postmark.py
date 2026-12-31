@@ -55,7 +55,7 @@ class PostmarkAdapter(BaseAdapter):
             logger.warning("Postmark webhook missing inbound token")
             return False
 
-        return hmac_module.compare_digest(request_token, expected_token)
+        return hmac_module.compare_digest(request_token.encode(), str(expected_token).encode())
 
     def parse_request(self, request) -> InboundMessage:
         """Parse a Postmark inbound webhook JSON payload into an InboundMessage."""

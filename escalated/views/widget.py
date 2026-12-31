@@ -427,7 +427,7 @@ def widget_ticket_status(request, reference):
     if not header.startswith("Bearer "):
         return not_found
     ticket = guest_access.resolve(header[7:].strip())
-    if ticket is None or not hmac.compare_digest(str(ticket.reference), str(reference)):
+    if ticket is None or not hmac.compare_digest(str(ticket.reference).encode(), str(reference).encode()):
         return not_found
     # The customer is on the site (only agent pages ever show it).
     agent_panel.quietly(agent_panel.see_ticket_customer, ticket)
