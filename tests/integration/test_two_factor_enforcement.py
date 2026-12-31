@@ -381,6 +381,20 @@ def test_switching_off_and_the_challenge_share_one_limit(client, settings, monke
     assert TwoFactor.objects.filter(user=user).exists()
 
 
+def test_confirming_a_setup_has_the_same_limit(client, settings, monkeypatch):
+    now = timezone.now()
+    monkeypatch.setattr("escalated.views.two_factor.timezone.now", lambda: now)
+    turn_on(settings)
+    user = staff()
+    client.force_login(user)
+    post(client, ENROL + "setup/", {})
+    secret = TwoFactor.objects.get(user=user).secret
+    for _ in range(5):
+        assert post(client, ENROL + "confirm/", {"code": wrong_code(secret)}, json_api=True).status_code == 422
+    assert post(client, ENROL + "confirm/", {"code": code(secret)}, json_api=True).status_code == 429
+    assert not TwoFactor.objects.get(user=user).is_confirmed()
+
+
 @pytest.mark.parametrize("kind", ["code", "recovery_code"])
 def test_a_failed_removal_does_not_use_up_the_code(client, settings, kind):
     user, secret = enrolled_client(client, settings)

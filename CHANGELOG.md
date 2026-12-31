@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Security
 
 - Workflows, automations and escalation rules assign a ticket only to active staff who may see it. An action that names somebody else is skipped and logged, and the other actions run.
+- Confirming a two-factor setup counts towards the limit of five attempts per user per minute.
 
 ### Fixed
 
