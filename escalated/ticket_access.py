@@ -279,6 +279,23 @@ def ensure_assignable(agent, ticket, department_id=None):
         raise ValidationError("That user cannot be assigned this ticket.")
 
 
+def assignable_user(value, ticket, department_id=None):
+    """
+    The user a stored action (workflow, automation, escalation rule) assigns
+    the ticket to. Raises ``ValidationError`` when there is no such user or
+    ``ensure_assignable`` refuses them.
+    """
+    from django.contrib.auth import get_user_model
+
+    from escalated.user_keys import user_pk
+
+    user = get_user_model().objects.filter(pk=user_pk(value)).first()
+    if user is None:
+        raise ValidationError("The user to assign the ticket to was not found.")
+    ensure_assignable(user, ticket, department_id)
+    return user
+
+
 ASSIGNABLE_AGENT_LIMIT = 500
 
 
