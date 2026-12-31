@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- A newsletter is no longer sent to a contact who opts out, is deleted, or whose address bounces or complains after sending has started. The delivery is marked suppressed. A deleted contact also stopped `dispatch_newsletters`.
 - The `locale` extra is gone. It named a package that is not on PyPI, so `pip install "escalated-django[locale]"` failed. Translations are bundled; the docs have the command to install another release of them.
 
 ## [0.8.8] - 2026-12-30
