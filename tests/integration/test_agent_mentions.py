@@ -123,7 +123,19 @@ def test_staff_who_cannot_see_the_ticket_are_not_notified(agent, alice, customer
     assert [m.to for m in mailoutbox] == [["alice@example.com"]]
 
 
-@pytest.mark.parametrize("body", ["", "not json", "[]", '{"mention_ids": 1}', '{"mention_ids": ["x"]}'])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "",
+        "not json",
+        "[]",
+        '{"mention_ids": 1}',
+        '{"mention_ids": ["x"]}',
+        '{"mention_ids": [true]}',
+        '{"mention_ids": [1%s]}' % ("0" * 30),
+        '{"mention_ids": ["%s"]}' % ("9" * 5000),
+    ],
+)
 def test_marking_mentions_read_refuses_another_body(client, agent, body):
     client.force_login(agent)
     response = client.post(reverse("escalated:agent_mentions_mark_read"), body, content_type="application/json")
