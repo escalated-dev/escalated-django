@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file.
 - Guest, widget, chat and customer requests with a department, priority, name or subject that cannot be used get a validation error, and a knowledge base category that does not exist shows no articles. Many of these answered 500, and the widget and ticket forms stored any priority. Characters in JSON requests that a database cannot store are replaced or left out.
 - The OAuth callback, the widget ticket lookup and the Mailgun and Postmark webhooks refuse a state, reference, signature or token with accented or other non-ASCII characters. They answered 500.
 - Amazon SES events for newsletters are matched to their delivery. SES reports its own message id, so opens, clicks, bounces and complaints were ignored.
+- A mail that SendGrid drops because of its content or the account no longer suppresses the address. Only drops because of the address do.
 - A SendGrid bounce of type `bounce` suppresses the address, and a temporary block (`blocked`) no longer does. They were the wrong way round.
 - Marking mentions read with a body that is not a list of ids gets a 422, and the mention search takes 10 for a `limit` that is not a number. Both answered 500.
 - Newsletter tracking webhooks ignore a body or event of an unexpected shape. They answered 500.
