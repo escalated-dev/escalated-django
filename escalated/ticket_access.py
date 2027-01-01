@@ -5,7 +5,7 @@ from contextvars import ContextVar
 from functools import wraps
 
 from django.core.exceptions import ImproperlyConfigured, ValidationError
-from django.db import models
+from django.db import models, router
 from django.http import JsonResponse
 from django.urls import path as django_path
 from django.utils.module_loading import import_string
@@ -113,8 +113,11 @@ def _scope_accounts(queryset, user):
     return queryset
 
 
-def allows_ticket(user, ticket, department_id=None):
-    """Whether the user may see the ticket, or would once it is in the given department."""
+def allows_ticket(user, ticket, department_id=None, using=None):
+    """
+    Whether the user may see the ticket, or would once it is in the given
+    department. ``using`` names the database to read, if not the default one.
+    """
     if not is_restricted(user):
         return True
     from escalated.models import Department, Ticket
@@ -122,11 +125,11 @@ def allows_ticket(user, ticket, department_id=None):
     if department_id is not None:
         if (
             get_setting("VISIBILITY") == "department"
-            and not Department.objects.filter(pk=department_id, agents=user.pk).exists()
+            and not Department.objects.using(using).filter(pk=department_id, agents=user.pk).exists()
         ):
             return False
-        return _scope_accounts(Ticket.unrestricted.filter(pk=ticket.pk), user).exists()
-    return scope_tickets(Ticket.unrestricted.all(), user).filter(pk=ticket.pk).exists()
+        return _scope_accounts(Ticket.unrestricted.using(using).filter(pk=ticket.pk), user).exists()
+    return scope_tickets(Ticket.unrestricted.using(using), user).filter(pk=ticket.pk).exists()
 
 
 def can_access_channel(user, channel):
@@ -275,7 +278,11 @@ def ensure_assignable(agent, ticket, department_id=None):
     the ticket. Assigning a ticket grants access to it. ``department_id`` is
     the department the ticket is about to move to, if any.
     """
-    if not is_active_staff(agent) or not allows_ticket(agent, ticket, department_id):
+    from escalated.models import Ticket
+
+    # A replica may not have the ticket, or its latest department, yet.
+    primary = router.db_for_write(Ticket, instance=ticket)
+    if not is_active_staff(agent) or not allows_ticket(agent, ticket, department_id, using=primary):
         raise ValidationError("That user cannot be assigned this ticket.")
 
 
