@@ -410,6 +410,20 @@ def test_an_escalation_rule_checks_the_assignee_in_the_department_it_moves_to(se
         EscalationRule.objects.all().delete()
 
 
+def test_a_workflow_checks_the_assignee_in_the_department_a_later_action_moves_to(settings, agent):
+    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
+    here, there = DepartmentFactory(name="Here", slug="here"), DepartmentFactory(name="There", slug="there")
+    target = UserFactory(username="target")
+    here.agents.add(agent)
+    there.agents.add(target)
+    for user, assignee in ((agent, None), (target, target)):
+        ticket = TicketFactory(department=here, assigned_to=None)
+        actions = [{"type": "assign_agent", "value": user.pk}, {"type": "set_department", "value": there.pk}]
+        WorkflowEngine()._execute_actions(SimpleNamespace(actions=actions), ticket, {})
+        ticket.refresh_from_db()
+        assert (ticket.department, ticket.assigned_to) == (there, assignee)
+
+
 @pytest.mark.parametrize("moves", [False, True])
 def test_an_assignee_is_checked_against_the_primary_database(settings, agent, moves):
     class Router:
