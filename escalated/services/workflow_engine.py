@@ -7,7 +7,7 @@ from django.utils.text import slugify
 
 from escalated.event_names import aliases_of, canonical_event
 from escalated.outbound_security import post_webhook
-from escalated.ticket_access import assignable_user
+from escalated.ticket_access import assign_stored
 from escalated.user_keys import user_pk
 
 logger = logging.getLogger("escalated")
@@ -180,26 +180,23 @@ class WorkflowEngine:
 
     def _execute_actions(self, workflow, ticket, context):
         executed = []
-        department_id = self._destination_department_id(workflow.actions or [])
-        for action in workflow.actions or []:
-            result = self._execute_single_action(action, ticket, workflow, department_id)
+        for action in self._in_run_order(workflow.actions or []):
+            result = self._execute_single_action(action, ticket, workflow)
             executed.append({"type": action.get("type"), "result": result})
         return executed
 
-    def _destination_department_id(self, actions):
+    def _in_run_order(self, actions):
         """
-        Where the actions leave the ticket: the assignee has to see it there,
-        whichever action comes first. ``None`` when they do not move it.
+        The assignee has to see the ticket where the workflow leaves it, so a
+        move listed after an assignment runs before it.
         """
-        from escalated.models import Department
+        types = [action.get("type") for action in actions]
+        first = types.index("assign_agent") if "assign_agent" in types else len(actions)
+        rest = actions[first:]
+        moves = [action for action in rest if action.get("type") == "set_department"]
+        return actions[:first] + moves + [action for action in rest if action.get("type") != "set_department"]
 
-        moves = [action.get("value") for action in actions if action.get("type") == "set_department"]
-        try:
-            return Department.objects.filter(pk=int(moves[-1])).values_list("pk", flat=True).first() if moves else None
-        except (TypeError, ValueError, OverflowError):
-            return None
-
-    def _execute_single_action(self, action, ticket, workflow, department_id=None):
+    def _execute_single_action(self, action, ticket, workflow):
         from escalated.models import Reply, Tag
 
         action_type = action.get("type", "")
@@ -210,9 +207,7 @@ class WorkflowEngine:
                 ticket.status = value
                 ticket.save()
             elif action_type == "assign_agent":
-                # No value unassigns the ticket.
-                ticket.assigned_to = None if value is None else assignable_user(value, ticket, department_id)
-                ticket.save()
+                assign_stored(ticket, value)
             elif action_type == "change_priority":
                 ticket.priority = value
                 ticket.save()
