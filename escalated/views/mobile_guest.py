@@ -24,6 +24,7 @@ from django.views.decorators.csrf import csrf_exempt
 from escalated import attachment_access, guest_access, guest_throttle
 from escalated.conf import get_setting
 from escalated.models import Contact, Department, EscalatedSetting, Ticket
+from escalated.request_data import row_id
 from escalated.signals import ticket_created
 from escalated.views import guest_verification
 from escalated.views.api_auth import public_api
@@ -244,10 +245,7 @@ def tickets(request):
         errors["priority"] = "The selected priority is invalid."
     department = None
     if department_id is not None:
-        try:
-            department = Department.objects.filter(pk=int(department_id)).first()
-        except (TypeError, ValueError, OverflowError):
-            department = None
+        department = Department.objects.filter(pk=row_id(department_id)).first()
         if department is None:
             errors["department_id"] = "The selected department is invalid."
     errors.update(guest_verification.proof_errors(body))
