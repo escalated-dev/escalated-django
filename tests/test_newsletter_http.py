@@ -72,6 +72,18 @@ class TestNewsletterHttp:
             )
         assert [call.args[:2] for call in record.call_args_list] == [("bounce", "hard"), ("blocked", "soft")]
 
+    def test_a_sendgrid_drop_is_a_hard_bounce_only_because_of_the_address(self, newsletters_on):
+        address = ["Bounced Address", "Invalid", "Unsubscribed Address", "Spam Reporting Address"]
+        other = ["Invalid SMTPAPI header", "Spam Content", "Recipient List over Package Quota", None]
+        events = [{"event": "dropped", "reason": reason, "smtp-id": "<n-5-a@app.test>"} for reason in address + other]
+        with patch("escalated.views.newsletter_webhooks.NewsletterTracker.record_bounce") as record:
+            Client().post(
+                "/support/escalated/webhooks/newsletter/sendgrid/",
+                data=json.dumps(events),
+                content_type="application/json",
+            )
+        assert [call.args[1] for call in record.call_args_list] == ["hard"] * 4 + ["soft"] * 4
+
     def test_an_ses_event_is_matched_by_the_original_message_id(self, newsletters_on):
         original = [{"name": "Subject", "value": "Hi"}, {"name": "Message-ID", "value": "<n-5-abc123@app.test>"}]
         mail = {"messageId": "0100019a-provider-id-000000", "headers": original}

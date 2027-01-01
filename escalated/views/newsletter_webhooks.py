@@ -10,6 +10,10 @@ from escalated.request_data import load_json
 from escalated.services.newsletter.tracker import NewsletterTracker
 from escalated.views.newsletter_utils import newsletters_enabled_view, token_from_message_id
 
+# Why SendGrid drops a mail because of its address. The other reasons are about
+# the message or the account: an invalid SMTPAPI header, spam content, a
+# recipient list over the package quota.
+SENDGRID_ADDRESS_DROPS = frozenset({"bounced address", "invalid", "unsubscribed address", "spam reporting address"})
 HARD_BOUNCE_POSTMARK = frozenset({"HardBounce", "BadEmailAddress", "BlockedRecipient"})
 
 
@@ -139,7 +143,9 @@ def sendgrid(request):
             kind = "hard" if event.get("type") == "bounce" else "soft"
             tracker.record_bounce(token, kind, _reason(event.get("reason")))
         elif ev == "dropped":
-            tracker.record_bounce(token, "hard", _reason(event.get("reason")))
+            reason = _reason(event.get("reason"))
+            kind = "hard" if (reason or "").strip().lower() in SENDGRID_ADDRESS_DROPS else "soft"
+            tracker.record_bounce(token, kind, reason)
         elif ev == "spamreport":
             tracker.record_complaint(token)
     return JsonResponse({"ok": True})
