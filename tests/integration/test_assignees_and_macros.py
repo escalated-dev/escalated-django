@@ -424,6 +424,29 @@ def test_a_workflow_checks_the_assignee_in_the_department_a_later_action_moves_t
         assert (ticket.department, ticket.assigned_to) == (there, assignee)
 
 
+def test_a_workflow_checks_the_assignee_where_the_ticket_is_when_the_assignment_runs(settings, agent):
+    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
+    there, elsewhere = DepartmentFactory(name="There", slug="there"), DepartmentFactory(name="Else", slug="else")
+    target = UserFactory(username="target")
+    there.agents.add(agent)
+    elsewhere.agents.add(target)
+
+    def moved_meanwhile(engine, action, ticket):
+        Ticket.objects.filter(pk=ticket.pk).update(department=elsewhere)
+
+    for user, assignee in ((agent, None), (target, target)):
+        ticket = TicketFactory(department=None, assigned_to=None)
+        actions = [
+            {"type": "set_department", "value": there.pk},
+            {"type": "send_webhook", "value": "https://example.test"},
+            {"type": "assign_agent", "value": user.pk},
+        ]
+        with patch.object(WorkflowEngine, "_send_webhook", moved_meanwhile):
+            WorkflowEngine()._execute_actions(SimpleNamespace(actions=actions), ticket, {})
+        ticket.refresh_from_db()
+        assert (ticket.department, ticket.assigned_to) == (elsewhere, assignee)
+
+
 @pytest.mark.parametrize("moves", [False, True])
 def test_an_assignee_is_checked_against_the_primary_database(settings, agent, moves):
     class Router:

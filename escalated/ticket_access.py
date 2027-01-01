@@ -5,7 +5,7 @@ from contextvars import ContextVar
 from functools import wraps
 
 from django.core.exceptions import ImproperlyConfigured, ValidationError
-from django.db import models, router
+from django.db import models, router, transaction
 from django.http import JsonResponse
 from django.urls import path as django_path
 from django.utils.module_loading import import_string
@@ -301,6 +301,22 @@ def assignable_user(value, ticket, department_id=None):
         raise ValidationError("The user to assign the ticket to was not found.")
     ensure_assignable(user, ticket, department_id)
     return user
+
+
+def assign_stored(ticket, value):
+    """
+    Assign the ticket for a stored action, as it is now: somebody may have
+    moved it since it was loaded. ``None`` unassigns it. Raises as
+    ``assignable_user`` does.
+    """
+    from escalated.models import Ticket
+
+    primary = router.db_for_write(Ticket, instance=ticket)
+    with transaction.atomic(using=primary):
+        current = Ticket.unrestricted.using(primary).select_for_update().get(pk=ticket.pk)
+        ticket.assigned_to = None if value is None else assignable_user(value, current)
+        ticket.department_id = current.department_id
+        ticket.save(update_fields=["assigned_to", "updated_at"])
 
 
 ASSIGNABLE_AGENT_LIMIT = 500
