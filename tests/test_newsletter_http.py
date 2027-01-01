@@ -61,6 +61,17 @@ class TestNewsletterHttp:
         assert resp.status_code == 200
         assert resp.json() == {"ok": True}
 
+    def test_a_sendgrid_block_is_not_a_hard_bounce(self, newsletters_on):
+        kinds = ("bounce", "blocked")
+        events = [{"event": "bounce", "type": kind, "smtp-id": f"<n-5-{kind}@app.test>"} for kind in kinds]
+        with patch("escalated.views.newsletter_webhooks.NewsletterTracker.record_bounce") as record:
+            Client().post(
+                "/support/escalated/webhooks/newsletter/sendgrid/",
+                data=json.dumps(events),
+                content_type="application/json",
+            )
+        assert [call.args[:2] for call in record.call_args_list] == [("bounce", "hard"), ("blocked", "soft")]
+
     def test_an_ses_event_is_matched_by_the_original_message_id(self, newsletters_on):
         original = [{"name": "Subject", "value": "Hi"}, {"name": "Message-ID", "value": "<n-5-abc123@app.test>"}]
         mail = {"messageId": "0100019a-provider-id-000000", "headers": original}
