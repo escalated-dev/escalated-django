@@ -25,6 +25,21 @@ def _object(value):
     return value if isinstance(value, dict) else {}
 
 
+def _ses_token(mail):
+    """
+    Amazon gives each mail a ``messageId`` of its own. The one it was sent with
+    is among the original headers.
+    """
+    headers = mail.get("headers")
+    ids = [
+        header.get("value")
+        for header in (headers if isinstance(headers, list) else [])
+        if isinstance(header, dict) and str(header.get("name")).lower() == "message-id"
+    ]
+    ids += [_object(mail.get("commonHeaders")).get("messageId"), mail.get("messageId")]
+    return next(filter(None, (token_from_message_id(str(value or "")) for value in ids)), "")
+
+
 def _reason(value):
     return None if value is None else str(value)
 
@@ -85,7 +100,7 @@ def ses(request):
             message = {}
     if not isinstance(message, dict):
         message = body
-    token = token_from_message_id(str(_object(message.get("mail")).get("messageId", "")))
+    token = _ses_token(_object(message.get("mail")))
     tracker = NewsletterTracker()
     event_type = str(message.get("eventType", ""))
     if event_type == "Open":
