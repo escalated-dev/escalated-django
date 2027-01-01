@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - A newsletter is no longer sent to a contact who opts out, is deleted, or whose address bounces or complains after sending has started. The delivery is marked suppressed. A deleted contact also stopped `dispatch_newsletters`.
+- With a read replica, the list of bounced newsletter addresses is read from the primary database, so a recent bounce is neither missed nor lost.
 - Guest, widget, chat and customer requests with a department, priority, name or subject that cannot be used get a validation error, and a knowledge base category that does not exist shows no articles. Many of these answered 500, and the widget and ticket forms stored any priority. Characters in JSON requests that a database cannot store are replaced or left out.
 - The OAuth callback, the widget ticket lookup and the Mailgun and Postmark webhooks refuse a state, reference, signature or token with accented or other non-ASCII characters. They answered 500.
 - Marking mentions read with a body that is not a list of ids gets a 422, and the mention search takes 10 for a `limit` that is not a number. Both answered 500.
