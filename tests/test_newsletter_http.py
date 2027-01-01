@@ -61,6 +61,18 @@ class TestNewsletterHttp:
         assert resp.status_code == 200
         assert resp.json() == {"ok": True}
 
+    def test_an_ses_event_is_matched_by_the_original_message_id(self, newsletters_on):
+        original = [{"name": "Subject", "value": "Hi"}, {"name": "Message-ID", "value": "<n-5-abc123@app.test>"}]
+        mail = {"messageId": "0100019a-provider-id-000000", "headers": original}
+        event = {"eventType": "Bounce", "mail": mail, "bounce": {"bounceType": "Permanent"}}
+        with patch("escalated.views.newsletter_webhooks.NewsletterTracker.record_bounce") as record:
+            Client().post(
+                "/support/escalated/webhooks/newsletter/ses/",
+                data=json.dumps({"Type": "Notification", "Message": json.dumps(event)}),
+                content_type="text/plain",
+            )
+        record.assert_called_once_with("abc123", "hard", None)
+
     @pytest.mark.parametrize("provider", ["postmark", "mailgun", "ses", "sendgrid"])
     @pytest.mark.parametrize(
         "body",
@@ -76,6 +88,7 @@ class TestNewsletterHttp:
             '{"event-data": {"event": "failed", "message": [1], "delivery-status": "x"}}',
             '{"event-data": {"event": "failed", "message": {"headers": null}}}',
             '{"eventType": "Click", "mail": "x", "click": "x"}',
+            '{"eventType": "Open", "mail": {"headers": [1, {"name": 1}], "commonHeaders": "x"}}',
             '{"Message": "[1]", "eventType": "Bounce", "mail": [1], "bounce": "x"}',
         ],
     )
