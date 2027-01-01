@@ -29,7 +29,7 @@ from escalated.services.chat_session_service import ChatChanged, ChatNotWaiting,
 from escalated.services.escalation_service import EscalationService
 from escalated.services.macro_service import MacroService
 from escalated.services.workflow_engine import WorkflowEngine
-from escalated.ticket_access import ticket_access
+from escalated.ticket_access import assignable_user, ticket_access
 from tests.factories import DepartmentFactory, EscalationRuleFactory, TicketFactory, UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -408,3 +408,23 @@ def test_an_escalation_rule_checks_the_assignee_in_the_department_it_moves_to(se
         ticket.refresh_from_db()
         assert (ticket.department, ticket.assigned_to) == (there, assignee)
         EscalationRule.objects.all().delete()
+
+
+@pytest.mark.parametrize("moves", [False, True])
+def test_an_assignee_is_checked_against_the_primary_database(settings, agent, moves):
+    class Router:
+        def db_for_read(self, model, **hints):
+            return "replica" if model is Ticket else None  # Does not exist here.
+
+    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
+    here = DepartmentFactory(name="Here", slug="here")
+    here.agents.add(agent)
+    outsider = UserFactory(username="outsider")
+    DepartmentFactory(name="Other", slug="other").agents.add(outsider)
+    ticket = TicketFactory(department=None if moves else here, assigned_to=None)
+    settings.DATABASE_ROUTERS = [Router()]
+
+    department_id = here.pk if moves else None
+    assert assignable_user(agent.pk, ticket, department_id) == agent
+    with pytest.raises(ValidationError):
+        assignable_user(outsider.pk, ticket, department_id)
