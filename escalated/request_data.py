@@ -38,6 +38,14 @@ def load_json(raw):
         raise ValueError("The JSON is nested too deeply.") from error
 
 
+def row_id(value):
+    """``value`` as a primary key number, or ``None`` when no row can have it."""
+    if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 19:
+        value = int(value)
+    # type(), because True is an int too. The keys are signed 64-bit numbers.
+    return value if type(value) is int and 0 < value < 2**63 else None
+
+
 def _text(value):
     """A JSON value as the text a form field would carry."""
     if isinstance(value, bool):
