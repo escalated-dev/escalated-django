@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 
+from django.db import router
+
 from escalated.models import EscalatedSetting
 
 
@@ -37,7 +39,9 @@ class BounceSuppressionStore:
         )
 
     def _load(self) -> list[str]:
-        row = EscalatedSetting.objects.filter(key=self.KEY).first()
+        # Where it is written: a replica may miss the latest addresses, and _mark() would then drop them.
+        settings = EscalatedSetting.objects.using(router.db_for_write(EscalatedSetting))
+        row = settings.filter(key=self.KEY).first()
         if not row or not row.value:
             return []
         try:
