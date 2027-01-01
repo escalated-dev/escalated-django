@@ -8,7 +8,7 @@ from django.core.cache import cache
 from django.test import Client
 from django.urls import reverse
 
-from escalated.models import Article, EscalatedSetting, Reply, SatisfactionRating, Ticket
+from escalated.models import Article, ArticleCategory, EscalatedSetting, Reply, SatisfactionRating, Ticket
 from escalated.request_data import load_json
 from tests.factories import DepartmentFactory, TicketFactory, UserFactory
 from tests.guest_proof import grant, proof
@@ -129,3 +129,12 @@ def test_an_unknown_knowledge_base_category_shows_no_articles(client, customer, 
     response = client.get(reverse("escalated:customer_kb_index"), {"category": category}, headers={"X-Inertia": "true"})
     assert response.status_code == 200
     assert response.json()["props"]["articles"]["data"] == []
+
+
+def test_a_knowledge_base_category_may_have_any_key(client, customer):
+    EscalatedSetting.set("knowledge_base_enabled", "1")
+    category = ArticleCategory.objects.create(pk=10**18, name="C", slug="c")
+    Article.objects.create(title="A", slug="a", body="b", status="published", category=category)
+    url = reverse("escalated:customer_kb_index")
+    response = client.get(url, {"category": str(category.pk)}, headers={"X-Inertia": "true"})
+    assert [article["slug"] for article in response.json()["props"]["articles"]["data"]] == ["a"]
