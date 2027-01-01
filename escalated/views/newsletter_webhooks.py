@@ -135,7 +135,8 @@ def sendgrid(request):
         elif ev == "click":
             tracker.record_click(token, str(event.get("url", "")))
         elif ev == "bounce":
-            kind = "hard" if event.get("type") == "blocked" else "soft"
+            # The other type, blocked, is a temporary refusal.
+            kind = "hard" if event.get("type") == "bounce" else "soft"
             tracker.record_bounce(token, kind, _reason(event.get("reason")))
         elif ev == "dropped":
             tracker.record_bounce(token, "hard", _reason(event.get("reason")))
