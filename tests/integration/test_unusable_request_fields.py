@@ -60,6 +60,7 @@ def send(client, url, body):
 
 @pytest.mark.parametrize(("surface", "field", "value"), CASES)
 def test_ticket_fields_that_cannot_be_used_are_refused(client, surface, field, value, customer):
+    DepartmentFactory(pk=1)  # True must not be read as 1.
     urls = {
         "guest": reverse("escalated:guest_ticket_store"),
         "widget": reverse("escalated:widget_contract_tickets"),
