@@ -35,14 +35,15 @@ def user_model_problem(model):
     )
 
 
-def is_agent(user):
+def is_agent(user, using=None):
     """
     Check if a user is a support agent. An agent is a user who belongs
-    to at least one active department.
+    to at least one active department. ``using`` names the database to read,
+    if not the default one.
     """
     if not user or not user.is_authenticated:
         return False
-    return Department.objects.filter(agents=user, is_active=True).exists()
+    return Department.objects.using(using).filter(agents=user, is_active=True).exists()
 
 
 def is_admin(user):

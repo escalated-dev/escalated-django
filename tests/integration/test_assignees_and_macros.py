@@ -564,7 +564,7 @@ def test_a_workflow_runs_its_actions_in_their_stored_order(settings, agent):
 def test_an_assignee_is_checked_against_the_primary_database(settings, agent, moves):
     class Router:
         def db_for_read(self, model, **hints):
-            return "replica" if model is Ticket else None  # Does not exist here.
+            return "replica"  # Does not exist here.
 
     settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
     here = DepartmentFactory(name="Here", slug="here")
@@ -578,3 +578,5 @@ def test_an_assignee_is_checked_against_the_primary_database(settings, agent, mo
     assert assignable_user(agent.pk, ticket, department_id) == agent
     with pytest.raises(ValidationError):
         assignable_user(outsider.pk, ticket, department_id)
+    assign_stored(ticket, agent.pk, department_id)
+    assert ticket.assigned_to == agent

@@ -46,7 +46,7 @@ def validate_options():
         raise ImproperlyConfigured("Local ticket access and SLA targets are unavailable in cloud-only mode.")
 
 
-def is_restricted(user):
+def is_restricted(user, using=None):
     from escalated.permissions import is_admin, is_agent
 
     validate_options()
@@ -55,7 +55,7 @@ def is_restricted(user):
         and getattr(user, "is_authenticated", False)
         and not is_admin(user)
         and (get_setting("VISIBILITY") == "department" or account_options()["SCOPE_AGENTS"])
-        and is_agent(user)
+        and is_agent(user, using=using)
     )
 
 
@@ -88,11 +88,11 @@ def normalize_account(value):
     return {"type": value["type"], "id": str(value["id"])}
 
 
-def scope_tickets(queryset, user=None):
+def scope_tickets(queryset, user=None, using=None):
     from escalated.models import Department
 
     user = current_actor() if user is None else user
-    if not is_restricted(user):
+    if not is_restricted(user, using):
         return queryset
     if get_setting("VISIBILITY") == "department":
         # Read the package's pivot directly; never join a host user database.
@@ -118,7 +118,7 @@ def allows_ticket(user, ticket, department_id=None, using=None):
     Whether the user may see the ticket, or would once it is in the given
     department. ``using`` names the database to read, if not the default one.
     """
-    if not is_restricted(user):
+    if not is_restricted(user, using):
         return True
     from escalated.models import Department, Ticket
 
@@ -129,7 +129,7 @@ def allows_ticket(user, ticket, department_id=None, using=None):
         ):
             return False
         return _scope_accounts(Ticket.unrestricted.using(using).filter(pk=ticket.pk), user).exists()
-    return scope_tickets(Ticket.unrestricted.using(using), user).filter(pk=ticket.pk).exists()
+    return scope_tickets(Ticket.unrestricted.using(using), user, using).filter(pk=ticket.pk).exists()
 
 
 def can_access_channel(user, channel):
@@ -266,10 +266,10 @@ class TicketAccessMiddleware:
         return self.get_response(request)
 
 
-def is_active_staff(user):
+def is_active_staff(user, using=None):
     from escalated.permissions import is_admin, is_agent
 
-    return getattr(user, "is_active", True) and (is_agent(user) or is_admin(user))
+    return getattr(user, "is_active", True) and (is_agent(user, using=using) or is_admin(user))
 
 
 def ensure_assignable(agent, ticket, department_id=None):
@@ -278,11 +278,12 @@ def ensure_assignable(agent, ticket, department_id=None):
     the ticket. Assigning a ticket grants access to it. ``department_id`` is
     the department the ticket is about to move to, if any.
     """
-    from escalated.models import Ticket
+    from escalated.models import Department, Ticket
 
-    # A replica may not have the ticket, or its latest department, yet.
+    # A replica may not have the ticket, its latest department or a new agent yet.
     primary = router.db_for_write(Ticket, instance=ticket)
-    if not is_active_staff(agent) or not allows_ticket(agent, ticket, department_id, using=primary):
+    staff = is_active_staff(agent, using=router.db_for_write(Department))
+    if not staff or not allows_ticket(agent, ticket, department_id, using=primary):
         raise ValidationError("That user cannot be assigned this ticket.")
 
 
@@ -296,7 +297,8 @@ def assignable_user(value, ticket, department_id=None):
 
     from escalated.user_keys import user_pk
 
-    user = get_user_model().objects.filter(pk=user_pk(value)).first()
+    users = get_user_model().objects.using(router.db_for_write(get_user_model()))
+    user = users.filter(pk=user_pk(value)).first()
     if user is None:
         raise ValidationError("The user to assign the ticket to was not found.")
     ensure_assignable(user, ticket, department_id)
