@@ -18,6 +18,7 @@ from functools import wraps
 
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
+from django.db import router
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 
@@ -245,7 +246,9 @@ def tickets(request):
         errors["priority"] = "The selected priority is invalid."
     department = None
     if department_id is not None:
-        department = Department.objects.filter(pk=row_id(department_id)).first()
+        # From the write database: a replica may not have a new department yet.
+        departments = Department.objects.using(router.db_for_write(Department))
+        department = departments.filter(pk=row_id(department_id)).first()
         if department is None:
             errors["department_id"] = "The selected department is invalid."
     errors.update(guest_verification.proof_errors(body))
@@ -292,7 +295,9 @@ def tickets(request):
     # SLA, the created activity, notifications, webhooks and workflows hang off this signal.
     ticket_created.send(sender=Ticket, ticket=ticket, user=None)
 
-    ticket = Ticket.unrestricted.select_related("department", "assigned_to").get(pk=ticket.pk)
+    # From the write database: a replica may not have the ticket yet.
+    created = Ticket.unrestricted.using(router.db_for_write(Ticket))
+    ticket = created.select_related("department", "assigned_to").get(pk=ticket.pk)
     return JsonResponse({"data": mobile_ticket(ticket, token), "message": "Ticket created."}, status=201)
 
 
