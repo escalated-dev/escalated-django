@@ -239,12 +239,12 @@ class WorkflowEngine:
         try:
             if action_type == "change_status":
                 ticket.status = value
-                ticket.save()
+                ticket.save(update_fields=["status", "updated_at"])
             elif action_type == "assign_agent":
                 assign_stored(ticket, value, self._next_department_id(later))
             elif action_type == "change_priority":
                 ticket.priority = value
-                ticket.save()
+                ticket.save(update_fields=["priority", "updated_at"])
             elif action_type == "add_tag":
                 tag = Tag.objects.filter(name=value).first()
                 if tag is None:
@@ -262,7 +262,7 @@ class WorkflowEngine:
                 if department_id is None:
                     raise ValueError(f"no department {value}")
                 ticket.department_id = department_id
-                ticket.save()
+                ticket.save(update_fields=["department", "updated_at"])
             elif action_type == "add_note":
                 Reply.objects.create(
                     ticket=ticket,
@@ -283,7 +283,7 @@ class WorkflowEngine:
                 self._send_webhook(action, ticket)
             elif action_type == "set_type":
                 ticket.ticket_type = value
-                ticket.save()
+                ticket.save(update_fields=["ticket_type", "updated_at"])
             elif action_type == "delay":
                 self._handle_delay(action, ticket, workflow)
                 return "delayed"
