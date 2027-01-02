@@ -13,7 +13,7 @@ All notable changes to this project will be documented in this file.
 
 - A newsletter is no longer sent to a contact who opts out, is deleted, or whose address bounces or complains after sending has started. The delivery is marked suppressed. A deleted contact also stopped `dispatch_newsletters`.
 - With a read replica, the list of bounced newsletter addresses is read from the primary database, so a recent bounce is neither missed nor lost.
-- With a read replica, an assignee is checked against the ticket in the primary database, so a new or just moved ticket can be assigned.
+- With a read replica, an assignee is checked against the ticket, users and departments in the primary database, so a new or just moved ticket can be assigned, also to a new agent.
 - Guest, widget, chat and customer requests with a department, priority, name or subject that cannot be used get a validation error, and a knowledge base category that does not exist shows no articles. Many of these answered 500, and the widget and ticket forms stored any priority. Characters in JSON requests that a database cannot store are replaced or left out.
 - The OAuth callback, the widget ticket lookup and the Mailgun and Postmark webhooks refuse a state, reference, signature or token with accented or other non-ASCII characters. They answered 500.
 - Amazon SES events for newsletters are matched to their delivery. SES reports its own message id, so opens, clicks, bounces and complaints were ignored.
