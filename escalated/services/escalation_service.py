@@ -136,6 +136,7 @@ class EscalationService:
         # Signals for each change, sent once the ticket is saved. The driver saves
         # before it signals too, so receivers read the ticket as it is stored.
         pending_signals = []
+        applied = []
 
         # Change priority
         if "set_priority" in actions:
@@ -143,6 +144,7 @@ class EscalationService:
             if ticket.priority != new_priority:
                 old_priority = ticket.priority
                 ticket.priority = new_priority
+                applied.append("set_priority")
                 pending_signals.append(
                     (ticket_priority_changed, {"old_priority": old_priority, "new_priority": new_priority})
                 )
@@ -155,6 +157,7 @@ class EscalationService:
         if actions.get("escalate", False):
             if ticket.status != Ticket.Status.ESCALATED:
                 ticket.status = Ticket.Status.ESCALATED
+                applied.append("escalate")
                 pending_signals.append((ticket_escalated, {"reason": f"Escalation rule: {rule.name}"}))
 
         department = None
@@ -172,6 +175,7 @@ class EscalationService:
                 agent = assignable_user(actions["assign_to_id"], ticket, department.pk if department else None)
                 if ticket.assigned_to != agent:
                     ticket.assigned_to = agent
+                    applied.append("assign_to_id")
                     pending_signals.append((ticket_assigned, {"agent": agent}))
                     logger.info(f"Escalation rule '{rule.name}' assigned {ticket.reference} to {agent}")
             except ValidationError as error:
@@ -184,6 +188,7 @@ class EscalationService:
         if department is not None and ticket.department != department:
             old_department = ticket.department
             ticket.department = department
+            applied.append("department_id")
             pending_signals.append(
                 (department_changed, {"old_department": old_department, "new_department": department})
             )
@@ -197,7 +202,7 @@ class EscalationService:
                 properties={
                     "rule_id": rule.pk,
                     "rule_name": rule.name,
-                    "actions": actions,
+                    "actions": {name: actions[name] for name in applied},
                 },
             )
 
