@@ -143,7 +143,7 @@ def ticket_store(request):
                 "subject": subject,
                 "description": description,
                 "priority": priority,
-                "department": department,
+                "department_id": department.pk if department else None,
                 "contact": contact,
             }
         )
