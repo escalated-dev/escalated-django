@@ -303,10 +303,24 @@ def assignable_user(value, ticket, department_id=None):
     return user
 
 
+def lock_ticket(ticket, fields=None):
+    """
+    Lock the ticket in its write database and bring ``ticket``, or only the
+    given fields of it, up to date: somebody may have changed it since it was
+    loaded. Unsaved changes of those fields are lost. Needs a transaction
+    there. Raises ``DoesNotExist`` when it is gone.
+    """
+    from escalated.models import Ticket
+
+    primary = router.db_for_write(Ticket, instance=ticket)
+    locked = Ticket.unrestricted.using(primary).select_for_update()
+    ticket.refresh_from_db(using=primary, fields=fields, from_queryset=locked)
+
+
 def assign_stored(ticket, value, department_id=None):
     """
-    Assign the ticket for a stored action, as it is now: somebody may have
-    moved it since it was loaded. ``None`` unassigns it. ``department_id`` is
+    Assign the ticket for a stored action where it is now, and bring that up to
+    date on ``ticket`` even if the assignment is refused. ``None`` unassigns it. ``department_id`` is
     the department the ticket is about to move to, if any. Raises as
     ``assignable_user`` does.
     """
@@ -314,9 +328,9 @@ def assign_stored(ticket, value, department_id=None):
 
     primary = router.db_for_write(Ticket, instance=ticket)
     with transaction.atomic(using=primary):
-        current = Ticket.unrestricted.using(primary).select_for_update().get(pk=ticket.pk)
-        ticket.assigned_to = None if value is None else assignable_user(value, current, department_id)
-        ticket.department_id = current.department_id
+        # Only what decides who may see it: the caller may have unsaved changes.
+        lock_ticket(ticket, ["department", "account_type", "account_id"])
+        ticket.assigned_to = None if value is None else assignable_user(value, ticket, department_id)
         ticket.save(update_fields=["assigned_to", "updated_at"])
 
 
