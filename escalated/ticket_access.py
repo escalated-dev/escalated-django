@@ -323,6 +323,16 @@ def lock_ticket(ticket, fields=None):
     ticket.refresh_from_db(using=primary, fields=fields, from_queryset=locked)
 
 
+def link(instance, name, related):
+    """
+    Set a foreign key to an object that may come from another database alias:
+    Django refuses to assign one read from a replica to one from the primary.
+    """
+    field = instance._meta.get_field(name)
+    setattr(instance, field.attname, related.pk)
+    field.set_cached_value(instance, related)
+
+
 def assign_stored(ticket, value):
     """
     Assign the ticket for a stored action where it is now, and bring that up to

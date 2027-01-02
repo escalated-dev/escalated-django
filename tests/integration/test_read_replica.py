@@ -9,7 +9,9 @@ from django.test import Client
 from django.urls import reverse
 
 from escalated.models import AgentProfile, ChatSession, Contact, EscalatedSetting, Ticket
-from tests.factories import DepartmentFactory, SlaPolicyFactory, UserFactory
+from escalated.services.chat_session_service import ChatSessionService
+from escalated.services.sla_service import SlaService
+from tests.factories import DepartmentFactory, SlaPolicyFactory, TicketFactory, UserFactory, WebhookFactory
 from tests.guest_proof import proof
 
 pytestmark = [
@@ -18,6 +20,7 @@ pytestmark = [
 ]
 
 EMAIL = "ann@example.com"
+BULK = {"agent_bulk": "/support/agent/tickets/bulk/", "admin_bulk": "/support/admin/tickets/bulk/"}
 
 
 class ReadReplica:
@@ -101,4 +104,50 @@ def test_a_chat_goes_to_an_available_agent(use_replica, settings, visibility):
     response = open_ticket("chat", department_id=department.pk, **code)
     assert response.status_code == 201
     assert response.json()["status"] == ChatSession.Status.ACTIVE
+    assert ChatSession.objects.using("default").get().agent_id == agent.pk
+
+
+@pytest.mark.parametrize("new_agent", [False, True])
+@pytest.mark.parametrize("page", ["agent", "admin", "agent_bulk", "admin_bulk"])
+def test_staff_assign_a_ticket(use_replica, page, new_agent):
+    admin = UserFactory(username="admin", is_staff=True, is_superuser=True)
+    department = DepartmentFactory()
+    agent = UserFactory(username="agent")
+    if not new_agent:
+        department.agents.add(agent)
+    ticket = TicketFactory(department=department, assigned_to=None, status="open")
+    WebhookFactory(events=["ticket.assigned"], active=True)
+    client = Client()
+    client.force_login(admin)
+    use_replica()
+    if new_agent:  # Joined since: the replica does not know yet.
+        department.agents.through.objects.using("default").create(department_id=department.pk, user_id=agent.pk)
+    if page.endswith("_bulk"):
+        body = {"action": "assign", "ticket_ids": [ticket.pk], "value": agent.pk}
+        response = client.post(BULK[page], json.dumps(body), content_type="application/json")
+    else:
+        response = client.post(f"/support/{page}/tickets/{ticket.pk}/assign/", {"agent_id": agent.pk})
+    assert response.status_code in (200, 302), response.content
+    stored = Ticket.unrestricted.using("default").get(pk=ticket.pk)
+    assert (stored.assigned_to_id, stored.status) == (agent.pk, "in_progress")
+    assert stored.activities.using("default").filter(type="assigned", causer_object_id=admin.pk).exists()
+
+
+def test_the_default_sla_policy_is_selected_again(use_replica):
+    ticket = TicketFactory()
+    policy = SlaPolicyFactory(is_default=True)
+    use_replica()
+    loaded = Ticket.objects.get(pk=ticket.pk)
+    SlaService.attach_default_policy(loaded)
+    assert Ticket.unrestricted.using("default").get(pk=ticket.pk).sla_policy_id == policy.pk
+
+
+def test_a_chat_goes_to_an_agent_the_replica_does_not_have(use_replica):
+    department = DepartmentFactory()
+    WebhookFactory(events=["chat.assigned"], active=True)
+    use_replica()
+    agent = UserFactory(username="agent")
+    department.agents.through.objects.using("default").create(department_id=department.pk, user_id=agent.pk)
+    _, session = ChatSessionService().start_chat(name="Ann", email=EMAIL, department=None, subject=None)
+    ChatSessionService().assign_agent(session, agent)
     assert ChatSession.objects.using("default").get().agent_id == agent.pk

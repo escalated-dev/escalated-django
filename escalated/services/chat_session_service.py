@@ -77,7 +77,7 @@ class ChatSessionService:
         Returns:
             ChatSession: The updated session.
         """
-        from escalated.ticket_access import ensure_assignable
+        from escalated.ticket_access import ensure_assignable, link
 
         ensure_assignable(agent, session.ticket)
 
@@ -91,10 +91,10 @@ class ChatSessionService:
             )
             if not taken:
                 raise ChatNotWaiting("Chat is not in waiting state")
-            ticket.assigned_to_id = agent.pk  # By id: the agent may come from a replica.
+            link(ticket, "assigned_to", agent)
             ticket.status = Ticket.Status.IN_PROGRESS
             ticket.save(update_fields=["assigned_to", "status", "updated_at"])
-        session.agent_id = agent.pk
+        link(session, "agent", agent)
         session.status = ChatSession.Status.ACTIVE
 
         chat_assigned.send(sender=ChatSession, session=session, ticket=ticket, agent=agent)

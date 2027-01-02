@@ -27,7 +27,7 @@ from escalated.signals import (
     ticket_unassigned,
     ticket_updated,
 )
-from escalated.ticket_access import lock_ticket
+from escalated.ticket_access import link, lock_ticket
 
 logger = logging.getLogger("escalated")
 
@@ -149,7 +149,7 @@ class LocalDriver:
         with transaction.atomic(using=router.db_for_write(Ticket, instance=ticket)):
             # Somebody may have moved or closed it since it was loaded.
             lock_ticket(ticket, ["department", "account_type", "account_id", "status"])
-            ticket.assigned_to = agent
+            link(ticket, "assigned_to", agent)
             changed = ["assigned_to", "updated_at"]
             if ticket.status == Ticket.Status.OPEN:
                 ticket.status = Ticket.Status.IN_PROGRESS
@@ -376,7 +376,7 @@ class LocalDriver:
         }
         if user:
             ct = ContentType.objects.get_for_model(user)
-            activity_kwargs["causer_content_type"] = ct
+            activity_kwargs["causer_content_type_id"] = ct.pk  # By id: it may come from a replica.
             activity_kwargs["causer_object_id"] = user.pk
 
         TicketActivity.objects.create(**activity_kwargs)
