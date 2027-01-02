@@ -2,11 +2,13 @@ import json
 import logging
 import re
 
+from django.db import router
 from django.utils import timezone
 from django.utils.text import slugify
 
 from escalated.event_names import aliases_of, canonical_event
 from escalated.outbound_security import post_webhook
+from escalated.request_data import row_id
 from escalated.ticket_access import assign_stored
 from escalated.user_keys import user_pk
 
@@ -180,23 +182,31 @@ class WorkflowEngine:
 
     def _execute_actions(self, workflow, ticket, context):
         executed = []
-        for action in self._in_run_order(workflow.actions or []):
-            result = self._execute_single_action(action, ticket, workflow)
+        actions = workflow.actions or []
+        for done, action in enumerate(actions, 1):
+            result = self._execute_single_action(action, ticket, workflow, actions[done:])
             executed.append({"type": action.get("type"), "result": result})
         return executed
 
-    def _in_run_order(self, actions):
+    def _next_department_id(self, actions):
         """
-        The assignee has to see the ticket where the workflow leaves it, so a
-        move listed after an assignment runs before it.
+        Where the next of these actions that can move the ticket moves it to.
+        An assignee has to see the ticket there.
         """
-        types = [action.get("type") for action in actions]
-        first = types.index("assign_agent") if "assign_agent" in types else len(actions)
-        rest = actions[first:]
-        moves = [action for action in rest if action.get("type") == "set_department"]
-        return actions[:first] + moves + [action for action in rest if action.get("type") != "set_department"]
+        moves = (
+            self._department_id(action.get("value")) for action in actions if action.get("type") == "set_department"
+        )
+        return next((department_id for department_id in moves if department_id), None)
 
-    def _execute_single_action(self, action, ticket, workflow):
+    def _department_id(self, value):
+        """The id of the department a ``set_department`` action names, or ``None`` when there is no such department."""
+        from escalated.models import Department
+
+        # A replica may not have the department yet.
+        departments = Department.objects.using(router.db_for_write(Department))
+        return departments.filter(pk=row_id(value)).values_list("pk", flat=True).first()
+
+    def _execute_single_action(self, action, ticket, workflow, later=()):
         from escalated.models import Reply, Tag
 
         action_type = action.get("type", "")
@@ -207,7 +217,7 @@ class WorkflowEngine:
                 ticket.status = value
                 ticket.save()
             elif action_type == "assign_agent":
-                assign_stored(ticket, value)
+                assign_stored(ticket, value, self._next_department_id(later))
             elif action_type == "change_priority":
                 ticket.priority = value
                 ticket.save()
