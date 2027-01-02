@@ -1,6 +1,7 @@
 """Sender authentication for agent replies by email: parsing, the pass rule and the fail-closed trust rule."""
 
 import json
+import time
 
 import pytest
 from django.test import RequestFactory
@@ -223,3 +224,11 @@ def test_reads_ses_verdicts_from_a_notification_and_ignores_headers_inside_the_m
         "fail",
         "fail",
     )
+
+
+def test_webhooks_refuse_a_signature_or_token_that_is_not_ascii(settings):
+    settings.ESCALATED = {**settings.ESCALATED, "MAILGUN_SIGNING_KEY": "key", "POSTMARK_INBOUND_TOKEN": "token"}
+    form = {"timestamp": str(int(time.time())), "token": "t", "signature": "é"}
+
+    assert MailgunAdapter().verify_request(RequestFactory().post("/", form)) is False
+    assert PostmarkAdapter().verify_request(RequestFactory().post("/?token=%C3%A9")) is False

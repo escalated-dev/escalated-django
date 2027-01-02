@@ -2,26 +2,38 @@
 
 from __future__ import annotations
 
-import json
-
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
+from escalated.request_data import load_json
 from escalated.services.newsletter.tracker import NewsletterTracker
 from escalated.views.newsletter_utils import newsletters_enabled_view, token_from_message_id
 
 HARD_BOUNCE_POSTMARK = frozenset({"HardBounce", "BadEmailAddress", "BlockedRecipient"})
 
 
+def _json_body(request):
+    """The parsed body, or None when it is empty or not JSON."""
+    try:
+        return load_json(request.body)
+    except ValueError:
+        return None
+
+
+def _object(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _reason(value):
+    return None if value is None else str(value)
+
+
 @csrf_exempt
 @newsletters_enabled_view
 @require_POST
 def postmark(request):
-    try:
-        body = json.loads(request.body.decode() or "{}")
-    except json.JSONDecodeError:
-        body = {}
+    body = _object(_json_body(request))
     token = token_from_message_id(str(body.get("MessageID", "")))
     tracker = NewsletterTracker()
     record_type = str(body.get("RecordType", ""))
@@ -41,12 +53,9 @@ def postmark(request):
 @newsletters_enabled_view
 @require_POST
 def mailgun(request):
-    try:
-        body = json.loads(request.body.decode() or "{}")
-    except json.JSONDecodeError:
-        body = {}
-    event_data = body.get("event-data") or {}
-    message_id = str((event_data.get("message") or {}).get("headers", {}).get("message-id", ""))
+    body = _object(_json_body(request))
+    event_data = _object(body.get("event-data"))
+    message_id = str(_object(_object(event_data.get("message")).get("headers")).get("message-id", ""))
     token = token_from_message_id(message_id)
     tracker = NewsletterTracker()
     event = str(event_data.get("event", ""))
@@ -56,7 +65,7 @@ def mailgun(request):
         tracker.record_click(token, str(event_data.get("url", "")))
     elif event == "failed":
         kind = "hard" if event_data.get("severity") == "permanent" else "soft"
-        reason = str((event_data.get("delivery-status") or {}).get("description", ""))
+        reason = str(_object(event_data.get("delivery-status")).get("description", ""))
         tracker.record_bounce(token, kind, reason)
     elif event == "complained":
         tracker.record_complaint(token)
@@ -67,29 +76,26 @@ def mailgun(request):
 @newsletters_enabled_view
 @require_POST
 def ses(request):
-    try:
-        body = json.loads(request.body.decode() or "{}")
-    except json.JSONDecodeError:
-        body = {}
+    body = _object(_json_body(request))
     message = body.get("Message")
     if isinstance(message, str):
         try:
-            message = json.loads(message)
-        except json.JSONDecodeError:
+            message = load_json(message)
+        except ValueError:
             message = {}
     if not isinstance(message, dict):
         message = body
-    token = token_from_message_id(str((message.get("mail") or {}).get("messageId", "")))
+    token = token_from_message_id(str(_object(message.get("mail")).get("messageId", "")))
     tracker = NewsletterTracker()
     event_type = str(message.get("eventType", ""))
     if event_type == "Open":
         tracker.record_open(token)
     elif event_type == "Click":
-        tracker.record_click(token, str((message.get("click") or {}).get("link", "")))
+        tracker.record_click(token, str(_object(message.get("click")).get("link", "")))
     elif event_type == "Bounce":
-        bounce = message.get("bounce") or {}
+        bounce = _object(message.get("bounce"))
         kind = "hard" if bounce.get("bounceType") == "Permanent" else "soft"
-        tracker.record_bounce(token, kind, bounce.get("bounceSubType"))
+        tracker.record_bounce(token, kind, _reason(bounce.get("bounceSubType")))
     elif event_type == "Complaint":
         tracker.record_complaint(token)
     return JsonResponse({"ok": True})
@@ -99,10 +105,7 @@ def ses(request):
 @newsletters_enabled_view
 @require_POST
 def sendgrid(request):
-    try:
-        events = json.loads(request.body.decode() or "[]")
-    except json.JSONDecodeError:
-        events = []
+    events = _json_body(request)
     if not isinstance(events, list):
         events = []
     tracker = NewsletterTracker()
@@ -118,9 +121,9 @@ def sendgrid(request):
             tracker.record_click(token, str(event.get("url", "")))
         elif ev == "bounce":
             kind = "hard" if event.get("type") == "blocked" else "soft"
-            tracker.record_bounce(token, kind, event.get("reason"))
+            tracker.record_bounce(token, kind, _reason(event.get("reason")))
         elif ev == "dropped":
-            tracker.record_bounce(token, "hard", event.get("reason"))
+            tracker.record_bounce(token, "hard", _reason(event.get("reason")))
         elif ev == "spamreport":
             tracker.record_complaint(token)
     return JsonResponse({"ok": True})

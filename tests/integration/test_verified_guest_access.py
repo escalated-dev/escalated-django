@@ -293,6 +293,7 @@ class TestWidget:
         url = f"/support/widget/tickets/{ticket.reference}"
         assert client.get(url, {"email": EMAIL}).status_code == 404
         assert client.get(url, HTTP_AUTHORIZATION="Bearer nope").status_code == 404
+        assert client.get(f"{url}é", HTTP_AUTHORIZATION=f"Bearer {token}").status_code == 404
         assert (
             client.get(f"/support/widget/tickets/{other.reference}", HTTP_AUTHORIZATION=f"Bearer {token}").status_code
             == 404

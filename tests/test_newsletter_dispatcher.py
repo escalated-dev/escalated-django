@@ -7,6 +7,7 @@ from django.db import connection
 from django.utils import timezone
 
 from escalated.models import Contact, Newsletter, NewsletterDelivery, NewsletterList
+from escalated.services.newsletter.bounce_suppression_store import BounceSuppressionStore
 from escalated.services.newsletter.dispatcher import NewsletterDispatcher
 
 
@@ -223,3 +224,29 @@ class TestNewsletterDispatcher:
         delivery.refresh_from_db()
         assert delivery.status == "pending"
         assert delivery.next_attempt_at is not None
+
+    @pytest.mark.parametrize("change", ["opt out", "delete", "bounce"])
+    def test_a_recipient_who_may_no_longer_be_mailed_is_skipped(self, newsletter, change):
+        contacts = [Contact.objects.create(email=f"{name}@example.com") for name in ("gone", "stays")]
+        for i, contact in enumerate(contacts):
+            NewsletterDelivery.objects.create(
+                newsletter_id=newsletter.id,
+                contact_id=contact.id,
+                email_at_send=contact.email,
+                status="pending",
+                tracking_token=f"skip{i}" + "a" * 35,
+            )
+        if change == "opt out":
+            Contact.objects.filter(id=contacts[0].id).update(marketing_opt_out_at=timezone.now())
+        elif change == "delete":
+            contacts[0].delete()
+        else:
+            BounceSuppressionStore().mark_bounced("Gone@example.com")
+
+        NewsletterDispatcher().dispatch_batch()
+
+        assert [message.to for message in mail.outbox] == [["stays@example.com"]]
+        deliveries = NewsletterDelivery.objects.order_by("id")
+        assert list(deliveries.values_list("status", flat=True)) == ["suppressed", "sent"]
+        newsletter.refresh_from_db()
+        assert (newsletter.status, newsletter.summary_sent) == ("sent", 1)

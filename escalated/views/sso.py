@@ -125,7 +125,7 @@ def oauth_callback(request):
     def identify():
         if request.GET.get("error"):
             raise SsoValidationError(f"OAuth refused: the provider returned {request.GET['error']}.")
-        if not state or not hmac.compare_digest(state, request.GET.get("state", "")):
+        if not state or not hmac.compare_digest(state.encode(), request.GET.get("state", "").encode()):
             raise SsoValidationError("OAuth refused: missing or mismatched state.")
         if not request.GET.get("code") or not verifier:
             raise SsoValidationError("OAuth refused: no authorization code or PKCE verifier.")

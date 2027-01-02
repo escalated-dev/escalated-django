@@ -15,6 +15,29 @@ from django.utils.datastructures import MultiValueDict, MultiValueDictKeyError
 _CACHE_ATTRIBUTE = "_escalated_request_data"
 
 
+def _storable(value):
+    """
+    ``value`` with text every database can store: JSON escapes can also spell
+    half of a surrogate pair, which has no UTF-8 form, and NUL, which
+    PostgreSQL refuses.
+    """
+    if isinstance(value, str):
+        return value.replace("\x00", "").encode("utf-8", "surrogatepass").decode("utf-8", "replace")
+    if isinstance(value, list):
+        return [_storable(item) for item in value]
+    if isinstance(value, dict):
+        return {_storable(key): _storable(item) for key, item in value.items()}
+    return value
+
+
+def load_json(raw):
+    """``json.loads()`` for a request body. Anything it cannot read raises ``ValueError``."""
+    try:
+        return _storable(json.loads(raw))
+    except RecursionError as error:
+        raise ValueError("The JSON is nested too deeply.") from error
+
+
 def _text(value):
     """A JSON value as the text a form field would carry."""
     if isinstance(value, bool):
@@ -89,8 +112,8 @@ def request_data(request):
     cached = getattr(request, _CACHE_ATTRIBUTE, None)
     if cached is None:
         try:
-            parsed = json.loads(request.body or b"{}")
-        except (ValueError, UnicodeDecodeError):
+            parsed = load_json(request.body or b"{}")
+        except ValueError:
             parsed = {}
         cached = JsonData(parsed if isinstance(parsed, dict) else {})
         setattr(request, _CACHE_ATTRIBUTE, cached)

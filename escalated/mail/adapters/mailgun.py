@@ -80,7 +80,7 @@ class MailgunAdapter(BaseAdapter):
             hashlib.sha256,
         ).hexdigest()
 
-        return hmac.compare_digest(expected, signature)
+        return hmac.compare_digest(expected.encode(), signature.encode())
 
     def parse_request(self, request) -> InboundMessage:
         """Parse a Mailgun inbound webhook into an InboundMessage."""

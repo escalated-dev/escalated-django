@@ -66,7 +66,9 @@ def index(request):
     category = request.GET.get("category")
     if category:
         filters["category"] = category
-        articles = articles.filter(category_id=category) if category.isdigit() else articles.none()
+        # 18 digits always fit the key; isdigit() alone also accepts characters such as a superscript two.
+        known = category.isascii() and category.isdigit() and len(category) <= 18
+        articles = articles.filter(category_id=category) if known else articles.none()
 
     page = Paginator(articles.order_by("-published_at", "-pk"), PER_PAGE).get_page(request.GET.get("page", 1))
 

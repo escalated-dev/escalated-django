@@ -1,16 +1,15 @@
 import logging
 from datetime import timedelta
 
-from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.utils import timezone
 
-from escalated.models import EscalationRule, Ticket, TicketActivity
+from escalated.models import Department, EscalationRule, Ticket, TicketActivity
 from escalated.signals import department_changed, ticket_assigned, ticket_escalated, ticket_priority_changed
 from escalated.support.import_context import ImportContext
+from escalated.ticket_access import assignable_user
 
 logger = logging.getLogger("escalated")
-
-User = get_user_model()
 
 
 class EscalationService:
@@ -158,33 +157,36 @@ class EscalationService:
                 ticket.status = Ticket.Status.ESCALATED
                 pending_signals.append((ticket_escalated, {"reason": f"Escalation rule: {rule.name}"}))
 
+        department = None
+        if "department_id" in actions:
+            department = Department.objects.filter(pk=actions["department_id"]).first()
+            if department is None:
+                logger.warning(
+                    f"Escalation rule '{rule.name}' references non-existent department {actions['department_id']}"
+                )
+
         # Assign to specific agent
         if "assign_to_id" in actions:
             try:
-                agent = User.objects.get(pk=actions["assign_to_id"])
+                # The rule may move the ticket as well: the assignee has to see it there.
+                agent = assignable_user(actions["assign_to_id"], ticket, department.pk if department else None)
                 if ticket.assigned_to != agent:
                     ticket.assigned_to = agent
                     pending_signals.append((ticket_assigned, {"agent": agent}))
                     logger.info(f"Escalation rule '{rule.name}' assigned {ticket.reference} to {agent}")
-            except User.DoesNotExist:
-                logger.warning(f"Escalation rule '{rule.name}' references non-existent user {actions['assign_to_id']}")
+            except ValidationError as error:
+                logger.warning(
+                    f"Escalation rule '{rule.name}' cannot assign {ticket.reference} to user "
+                    f"{actions['assign_to_id']}: {' '.join(error.messages)}"
+                )
 
         # Change department
-        if "department_id" in actions:
-            from escalated.models import Department
-
-            try:
-                dept = Department.objects.get(pk=actions["department_id"])
-                if ticket.department != dept:
-                    old_department = ticket.department
-                    ticket.department = dept
-                    pending_signals.append(
-                        (department_changed, {"old_department": old_department, "new_department": dept})
-                    )
-            except Department.DoesNotExist:
-                logger.warning(
-                    f"Escalation rule '{rule.name}' references non-existent department {actions['department_id']}"
-                )
+        if department is not None and ticket.department != department:
+            old_department = ticket.department
+            ticket.department = department
+            pending_signals.append(
+                (department_changed, {"old_department": old_department, "new_department": department})
+            )
 
         acted = bool(pending_signals)
         if acted:

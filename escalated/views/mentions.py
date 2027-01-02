@@ -1,10 +1,9 @@
-import json
-
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from django.views.decorators.http import require_POST
 
 from escalated.permissions import is_agent
+from escalated.request_data import load_json
 from escalated.services.mention_service import MentionService
 
 
@@ -38,8 +37,14 @@ def mention_mark_read(request):
     """Mark mentions as read."""
     if not is_agent(request.user):
         return JsonResponse({"error": "Forbidden"}, status=403)
-    data = json.loads(request.body)
-    mention_ids = data.get("mention_ids", [])
+    try:
+        data = load_json(request.body)
+    except ValueError:
+        data = None
+    mention_ids = data.get("mention_ids", []) if isinstance(data, dict) else None
+    if not isinstance(mention_ids, list) or not all(str(pk).isdecimal() for pk in mention_ids):
+        message = "The mention_ids field must be a list of numbers."
+        return JsonResponse({"message": message, "errors": {"mention_ids": [message]}}, status=422)
     svc = MentionService()
     svc.mark_as_read(mention_ids, request.user.pk)
     return JsonResponse({"marked_read": len(mention_ids)})
@@ -51,7 +56,10 @@ def search_agents(request):
     if not is_agent(request.user):
         return JsonResponse({"error": "Forbidden"}, status=403)
     query = request.GET.get("q", "")
-    limit = int(request.GET.get("limit", 10))
+    try:
+        limit = int(request.GET.get("limit", 10))
+    except ValueError:
+        limit = 10
     svc = MentionService()
     results = svc.search_agents(query, limit=limit)
     return JsonResponse(results, safe=False)

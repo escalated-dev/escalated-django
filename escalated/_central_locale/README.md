@@ -10,8 +10,7 @@ stays the source of truth for translations. The exact tag and commit are in
 
 It exists because `escalated-locale` is not on PyPI and PyPI refuses packages
 that depend on a git URL. `escalated.locale_paths.get_central_locale_path()`
-uses this copy only when the `escalated_locale` package is not installed
-(`pip install escalated-django[locale]`).
+uses this copy only when the `escalated_locale` package is not installed.
 
 To refresh from a new escalated-locale tag:
 

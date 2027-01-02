@@ -49,7 +49,7 @@ def _breached_ticket(**fields):
 
 @pytest.mark.django_db
 def test_rule_changes_send_the_driver_signals(received):
-    agent = UserFactory()
+    agent = UserFactory(is_staff=True)
     department = DepartmentFactory()
     ticket = _breached_ticket(priority=Ticket.Priority.MEDIUM, assigned_to=None, department=None)
     EscalationRuleFactory(
@@ -80,7 +80,7 @@ def test_rule_changes_send_the_driver_signals(received):
 
 @pytest.mark.django_db
 def test_receivers_see_the_saved_ticket(received):
-    agent = UserFactory()
+    agent = UserFactory(is_staff=True)
     department = DepartmentFactory()
     ticket = _breached_ticket(priority=Ticket.Priority.MEDIUM)
     EscalationRuleFactory(
@@ -107,7 +107,7 @@ def test_receivers_see_the_saved_ticket(received):
 
 @pytest.mark.django_db
 def test_unchanged_values_send_nothing(received):
-    agent = UserFactory()
+    agent = UserFactory(is_staff=True)
     department = DepartmentFactory()
     ticket = _breached_ticket(priority=Ticket.Priority.URGENT, assigned_to=agent, department=department)
     EscalationRuleFactory(

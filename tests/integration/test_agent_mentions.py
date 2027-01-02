@@ -121,3 +121,27 @@ def test_staff_who_cannot_see_the_ticket_are_not_notified(agent, alice, customer
     assert list(Mention.objects.filter(reply=reply).values_list("user_id", flat=True)) == [alice.pk]
     assert not AgentNotification.objects.filter(user_id=outsider.pk).exists()
     assert [m.to for m in mailoutbox] == [["alice@example.com"]]
+
+
+@pytest.mark.parametrize("body", ["", "not json", "[]", '{"mention_ids": 1}', '{"mention_ids": ["x"]}'])
+def test_marking_mentions_read_refuses_another_body(client, agent, body):
+    client.force_login(agent)
+    response = client.post(reverse("escalated:agent_mentions_mark_read"), body, content_type="application/json")
+    assert response.status_code == 422
+
+
+def test_mentions_are_marked_read(client, agent, alice):
+    ReplyFactory(ticket=TicketFactory(), author=agent, is_internal_note=True, body="Ping @alice")
+    mention = Mention.objects.get()
+    client.force_login(alice)
+    url = reverse("escalated:agent_mentions_mark_read")
+    response = client.post(url, {"mention_ids": [mention.pk]}, content_type="application/json")
+    assert response.json() == {"marked_read": 1}
+    mention.refresh_from_db()
+    assert mention.read_at is not None
+
+
+def test_the_mention_search_ignores_a_limit_that_is_not_a_number(client, agent, alice):
+    client.force_login(agent)
+    response = client.get(reverse("escalated:agent_mentions_search_agents"), {"q": "alice", "limit": "x"})
+    assert [user["id"] for user in response.json()] == [alice.pk]

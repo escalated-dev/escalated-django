@@ -130,12 +130,13 @@ directly into Django's translation system via `LOCALE_PATHS`.
 
 `pip install escalated-django` bundles a copy of those catalogues
 (`escalated/_central_locale/`, synced from a tagged escalated-locale
-release), so translations work with no extra install. To use the
-standalone package instead, install the `locale` extra; when
-`escalated_locale` is importable its catalogues win over the bundled copy:
+release), so translations work with no extra install. The standalone
+package is not on PyPI. To use another release of it, install it from its
+repository; when `escalated_locale` is importable its catalogues win over
+the bundled copy:
 
 ```bash
-pip install "escalated-django[locale]"
+pip install "git+https://github.com/escalated-dev/escalated-locale.git@v0.1.8#subdirectory=packages/pypi"
 ```
 
 Wire the catalogues into your project's `settings.py`:
