@@ -541,6 +541,22 @@ def test_delayed_actions_queued_at_slightly_different_times_belong_together(sett
     assert (ticket.department, ticket.assigned_to) == (there, agent)
 
 
+def test_an_escalation_rule_reads_the_relations_of_the_ticket_from_the_primary_database(settings, agent):
+    class Router:
+        def db_for_read(self, model, **hints):
+            return "replica"  # Does not exist here.
+
+    here, there = DepartmentFactory(name="Here", slug="here"), DepartmentFactory(name="There", slug="there")
+    ticket = TicketFactory(department=here, assigned_to=agent, sla_resolution_breached=True)
+    rule = EscalationRuleFactory(actions={"department_id": there.pk})
+    unassigned = EscalationRuleFactory(conditions={"unassigned_only": True})
+    ticket = Ticket.objects.get(pk=ticket.pk)
+    settings.DATABASE_ROUTERS = [Router()]
+    assert not EscalationService._matches_conditions(ticket, unassigned)
+    [(_signal, changed)] = EscalationService._apply_actions(ticket, rule)
+    assert (changed["old_department"], changed["new_department"]) == (here, there)
+
+
 def test_a_stored_assignment_keeps_unsaved_changes_of_the_caller(agent):
     ticket = TicketFactory(subject="Old", assigned_to=None)
     ticket.subject = "Edited"
