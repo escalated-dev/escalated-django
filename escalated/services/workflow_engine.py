@@ -10,7 +10,7 @@ from django.utils.text import slugify
 from escalated.event_names import aliases_of, canonical_event
 from escalated.outbound_security import post_webhook
 from escalated.request_data import row_id
-from escalated.ticket_access import assign_stored, assignable_user
+from escalated.ticket_access import assign_stored, assignable_user, take_back_stored
 from escalated.user_keys import user_pk
 
 logger = logging.getLogger("escalated")
@@ -89,17 +89,19 @@ class WorkflowEngine:
         processed = 0
         for delayed in DelayedAction.pending().order_by("execute_at", "pk"):
             try:
-                # What the same "delay" still has to run after this action.
-                later = DelayedAction.objects.filter(
-                    workflow_id=delayed.workflow_id,
-                    ticket_id=delayed.ticket_id,
-                    execute_at=delayed.execute_at,
-                    executed=False,
-                    pk__gt=delayed.pk,
-                ).order_by("pk")
-                self._execute_single_action(
-                    delayed.action_data, delayed.ticket, delayed.workflow, later.values_list("action_data", flat=True)
+                # What the same "delay" ran before this action, and still has to run after it.
+                batch = (
+                    DelayedAction.objects.filter(
+                        workflow_id=delayed.workflow_id, ticket_id=delayed.ticket_id, execute_at=delayed.execute_at
+                    )
+                    .order_by("pk")
+                    .values_list("action_data", flat=True)
                 )
+                later = batch.filter(executed=False, pk__gt=delayed.pk)
+                result = self._execute_single_action(delayed.action_data, delayed.ticket, delayed.workflow, later)
+                if self._is_failed_move(delayed.action_data, result):
+                    earlier = list(batch.filter(executed=True, pk__lt=delayed.pk))
+                    self._take_back_assignment(delayed.ticket, earlier, later)
                 delayed.executed = True
                 delayed.save()
                 processed += 1
@@ -210,7 +212,30 @@ class WorkflowEngine:
         for done, action in enumerate(actions, 1):
             result = self._execute_single_action(action, ticket, workflow, actions[done:])
             executed.append({"type": action.get("type"), "result": result})
+            if self._is_failed_move(action, result):
+                taken_back = self._take_back_assignment(ticket, actions[: done - 1], actions[done:])
+                if taken_back is not None:
+                    executed[taken_back]["result"] = "failed"
         return executed
+
+    def _is_failed_move(self, action, result):
+        return action.get("type") == "set_department" and result == "failed"
+
+    def _take_back_assignment(self, ticket, earlier, later):
+        """
+        The last assignment may have been checked against the department of a
+        move that then failed. Unassigns the ticket if that user may not have
+        it where it is, or where the next move takes it, and returns the
+        action's index.
+        """
+        assignments = [index for index, action in enumerate(earlier) if action.get("type") == "assign_agent"]
+        value = earlier[assignments[-1]].get("value") if assignments else None
+        if value is None or not take_back_stored(ticket, value, self._next_department_id(later)):
+            return None
+        logger.warning(
+            f"Workflow action assign_agent failed: user {value} cannot have this ticket without the move after it"
+        )
+        return assignments[-1]
 
     def _next_department_id(self, actions):
         """

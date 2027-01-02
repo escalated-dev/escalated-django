@@ -336,6 +336,31 @@ def assign_stored(ticket, value, department_id=None):
         ticket.save(update_fields=["assigned_to", "updated_at"])
 
 
+def take_back_stored(ticket, value, department_id=None):
+    """
+    Unassign the ticket if it is still assigned to this user and they may not
+    have it (any more). Returns whether it did. Arguments as ``assign_stored``.
+    """
+    from escalated.models import Ticket
+    from escalated.user_keys import user_pk
+
+    with transaction.atomic(using=router.db_for_write(Ticket, instance=ticket)):
+        lock_ticket(ticket, ["department", "account_type", "account_id", "assigned_to"])
+        try:
+            still_theirs = ticket.assigned_to_id == user_pk(value)
+        except ValidationError:
+            still_theirs = False
+        if not still_theirs:
+            return False
+        try:
+            assignable_user(value, ticket, department_id)
+        except ValidationError:
+            ticket.assigned_to = None
+            ticket.save(update_fields=["assigned_to", "updated_at"])
+            return True
+        return False
+
+
 ASSIGNABLE_AGENT_LIMIT = 500
 
 

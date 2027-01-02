@@ -463,6 +463,46 @@ def test_a_workflow_goes_on_after_a_department_that_cannot_be_used(agent, depart
     assert (ticket.department_id, ticket.assigned_to, ticket.priority) == (None, agent, "urgent")
 
 
+@pytest.mark.parametrize("delayed", [False, True])
+def test_an_assignment_is_taken_back_when_the_move_it_was_checked_against_fails(settings, agent, delayed):
+    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
+    here = DepartmentFactory(name="Here", slug="here")
+    both = UserFactory(username="both")
+    here.agents.add(both)
+    workflow = Workflow.objects.create(name="W", trigger_event="ticket.updated", conditions={}, actions=[])
+    for user, assignee in ((agent, None), (both, both)):
+        there = DepartmentFactory(name="There", slug="there")
+        there.agents.add(user)
+        ticket = TicketFactory(department=here, assigned_to=None, priority="low")
+        actions = [
+            {"type": "assign_agent", "value": user.pk},
+            {"type": "send_webhook", "value": "https://example.test"},
+            {"type": "set_department", "value": there.pk},
+            {"type": "change_priority", "value": "urgent"},
+        ]
+        workflow.actions = [{"type": "delay", "value": 0, "remaining_actions": actions}] if delayed else actions
+        # The department is deleted while the webhook is being sent.
+        with patch.object(WorkflowEngine, "_send_webhook", lambda _engine, _action, _ticket, gone=there: gone.delete()):
+            executed = WorkflowEngine()._execute_actions(workflow, ticket, {})
+            WorkflowEngine().process_delayed_actions()
+        ticket.refresh_from_db()
+        assert (ticket.department, ticket.assigned_to, ticket.priority) == (here, assignee, "urgent")
+        if not delayed:
+            first = "executed" if assignee else "failed"
+            assert [row["result"] for row in executed] == [first, "executed", "failed", "executed"]
+
+
+def test_a_failed_move_leaves_an_assignment_by_somebody_else(settings, agent, customer):
+    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
+    DepartmentFactory(name="There", slug="there").agents.add(agent)
+    for value in (customer.pk, "nobody"):
+        ticket = TicketFactory(department=None, assigned_to=agent)
+        actions = [{"type": "assign_agent", "value": value}, {"type": "set_department", "value": 987654}]
+        WorkflowEngine()._execute_actions(SimpleNamespace(actions=actions), ticket, {})
+        ticket.refresh_from_db()
+        assert ticket.assigned_to == agent
+
+
 def test_a_stored_assignment_keeps_unsaved_changes_of_the_caller(agent):
     ticket = TicketFactory(subject="Old", assigned_to=None)
     ticket.subject = "Edited"
