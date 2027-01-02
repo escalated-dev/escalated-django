@@ -2,12 +2,13 @@ import logging
 from datetime import timedelta
 
 from django.core.exceptions import ValidationError
+from django.db import router, transaction
 from django.utils import timezone
 
 from escalated.models import Department, EscalationRule, Ticket, TicketActivity
 from escalated.signals import department_changed, ticket_assigned, ticket_escalated, ticket_priority_changed
 from escalated.support.import_context import ImportContext
-from escalated.ticket_access import assignable_user
+from escalated.ticket_access import assignable_user, lock_ticket
 
 logger = logging.getLogger("escalated")
 
@@ -33,7 +34,7 @@ class EscalationService:
         for rule in rules:
             for ticket in open_tickets:
                 if EscalationService._matches_conditions(ticket, rule):
-                    if EscalationService._execute_actions(ticket, rule):
+                    if EscalationService._execute_actions(ticket, rule, open_only=True):
                         actions_taken += 1
 
         return actions_taken
@@ -127,14 +128,33 @@ class EscalationService:
         return True
 
     @staticmethod
-    def _execute_actions(ticket, rule):
+    def _execute_actions(ticket, rule, open_only=False):
         """
-        Execute the actions defined in an escalation rule on a ticket.
+        Execute the actions defined in an escalation rule on a ticket, if the
+        rule still applies to the ticket as it is now.
         Returns True if any action was taken.
         """
+        primary = router.db_for_write(Ticket, instance=ticket)
+        with transaction.atomic(using=primary):
+            try:
+                lock_ticket(ticket)
+            except Ticket.DoesNotExist:
+                return False
+            if (open_only and not ticket.is_open) or not EscalationService._matches_conditions(ticket, rule):
+                return False
+            pending_signals = EscalationService._apply_actions(ticket, rule)
+
+        # Sent once the ticket is saved. The driver saves before it signals
+        # too, so receivers read the ticket as it is stored.
+        for signal, kwargs in pending_signals:
+            signal.send(sender=Ticket, ticket=ticket, user=None, **kwargs)
+
+        return bool(pending_signals)
+
+    @staticmethod
+    def _apply_actions(ticket, rule):
+        """Save what the rule changes on the locked ticket. Returns the signals to send for it."""
         actions = rule.actions or {}
-        # Signals for each change, sent once the ticket is saved. The driver saves
-        # before it signals too, so receivers read the ticket as it is stored.
         pending_signals = []
         applied = []
 
@@ -162,7 +182,8 @@ class EscalationService:
 
         department = None
         if "department_id" in actions:
-            department = Department.objects.filter(pk=actions["department_id"]).first()
+            departments = Department.objects.using(router.db_for_write(Department))
+            department = departments.filter(pk=actions["department_id"]).first()
             if department is None:
                 logger.warning(
                     f"Escalation rule '{rule.name}' references non-existent department {actions['department_id']}"
@@ -173,7 +194,7 @@ class EscalationService:
             try:
                 # The rule may move the ticket as well: the assignee has to see it there.
                 agent = assignable_user(actions["assign_to_id"], ticket, department.pk if department else None)
-                if ticket.assigned_to != agent:
+                if ticket.assigned_to_id != agent.pk:
                     ticket.assigned_to = agent
                     applied.append("assign_to_id")
                     pending_signals.append((ticket_assigned, {"agent": agent}))
@@ -185,7 +206,7 @@ class EscalationService:
                 )
 
         # Change department
-        if department is not None and ticket.department != department:
+        if department is not None and ticket.department_id != department.pk:
             old_department = ticket.department
             ticket.department = department
             applied.append("department_id")
@@ -193,9 +214,9 @@ class EscalationService:
                 (department_changed, {"old_department": old_department, "new_department": department})
             )
 
-        acted = bool(pending_signals)
-        if acted:
-            ticket.save()
+        if pending_signals:
+            fields = {"set_priority": "priority", "escalate": "status", "assign_to_id": "assigned_to"}
+            ticket.save(update_fields=[*(fields.get(name, "department") for name in applied), "updated_at"])
             TicketActivity.objects.create(
                 ticket=ticket,
                 type=TicketActivity.ActivityType.ESCALATED,
@@ -206,7 +227,4 @@ class EscalationService:
                 },
             )
 
-            for signal, kwargs in pending_signals:
-                signal.send(sender=Ticket, ticket=ticket, user=None, **kwargs)
-
-        return acted
+        return pending_signals
