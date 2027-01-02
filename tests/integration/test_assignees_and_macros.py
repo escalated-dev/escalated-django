@@ -1,6 +1,7 @@
 """Only staff can be given tickets, and a macro does only what its user may do."""
 
 import json
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -8,6 +9,7 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.urls import reverse
+from django.utils import timezone
 
 from escalated.access import required_for
 from escalated.models import (
@@ -30,7 +32,7 @@ from escalated.services.escalation_service import EscalationService
 from escalated.services.macro_service import MacroService
 from escalated.services.workflow_engine import WorkflowEngine
 from escalated.ticket_access import assign_stored, assignable_user, ticket_access
-from escalated.workflow_models import Workflow
+from escalated.workflow_models import DelayedAction, Workflow
 from tests.factories import DepartmentFactory, EscalationRuleFactory, TicketFactory, UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -520,6 +522,23 @@ def test_an_assignment_is_checked_only_against_a_move_before_the_next_one(settin
     assert [row["result"] for row in executed] == ["executed"] * 3
     ticket.refresh_from_db()
     assert (ticket.department, ticket.assigned_to) == (there, None)
+
+
+def test_delayed_actions_queued_at_slightly_different_times_belong_together(settings, agent):
+    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
+    there = DepartmentFactory(name="There", slug="there")
+    there.agents.add(agent)
+    ticket = TicketFactory(department=None, assigned_to=None)
+    workflow = Workflow.objects.create(name="W", trigger_event="ticket.updated", conditions={}, actions=[])
+    due = timezone.now() - timedelta(minutes=1)
+    actions = [{"type": "assign_agent", "value": agent.pk}, {"type": "set_department", "value": there.pk}]
+    for index, action in enumerate(actions):
+        DelayedAction.objects.create(
+            workflow=workflow, ticket=ticket, action_data=action, execute_at=due + timedelta(milliseconds=20 * index)
+        )
+    WorkflowEngine().process_delayed_actions()
+    ticket.refresh_from_db()
+    assert (ticket.department, ticket.assigned_to) == (there, agent)
 
 
 def test_a_stored_assignment_keeps_unsaved_changes_of_the_caller(agent):
