@@ -303,10 +303,11 @@ def assignable_user(value, ticket, department_id=None):
     return user
 
 
-def assign_stored(ticket, value):
+def assign_stored(ticket, value, department_id=None):
     """
     Assign the ticket for a stored action, as it is now: somebody may have
-    moved it since it was loaded. ``None`` unassigns it. Raises as
+    moved it since it was loaded. ``None`` unassigns it. ``department_id`` is
+    the department the ticket is about to move to, if any. Raises as
     ``assignable_user`` does.
     """
     from escalated.models import Ticket
@@ -314,7 +315,7 @@ def assign_stored(ticket, value):
     primary = router.db_for_write(Ticket, instance=ticket)
     with transaction.atomic(using=primary):
         current = Ticket.unrestricted.using(primary).select_for_update().get(pk=ticket.pk)
-        ticket.assigned_to = None if value is None else assignable_user(value, current)
+        ticket.assigned_to = None if value is None else assignable_user(value, current, department_id)
         ticket.department_id = current.department_id
         ticket.save(update_fields=["assigned_to", "updated_at"])
 

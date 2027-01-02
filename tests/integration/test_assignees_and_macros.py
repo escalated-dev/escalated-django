@@ -447,6 +447,27 @@ def test_a_workflow_checks_the_assignee_where_the_ticket_is_when_the_assignment_
         assert (ticket.department, ticket.assigned_to) == (elsewhere, assignee)
 
 
+def test_a_workflow_runs_its_actions_in_their_stored_order(settings, agent):
+    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
+    first, last = DepartmentFactory(name="First", slug="first"), DepartmentFactory(name="Last", slug="last")
+    first.agents.add(agent)
+    ticket = TicketFactory(department=None, assigned_to=None)
+    actions = [
+        {"type": "assign_agent", "value": agent.pk},
+        {"type": "set_department", "value": True},
+        {"type": "set_department", "value": first.pk},
+        {"type": "send_webhook", "value": "https://example.test"},
+        {"type": "set_department", "value": last.pk},
+    ]
+    seen = []
+    with patch.object(WorkflowEngine, "_send_webhook", lambda _engine, _action, t: seen.append(t.department_id)):
+        executed = WorkflowEngine()._execute_actions(SimpleNamespace(actions=actions), ticket, {})
+    ticket.refresh_from_db()
+    assert (ticket.department, ticket.assigned_to) == (last, agent)
+    assert seen == [first.pk]
+    assert [row["type"] for row in executed] == [action["type"] for action in actions]
+
+
 @pytest.mark.parametrize("moves", [False, True])
 def test_an_assignee_is_checked_against_the_primary_database(settings, agent, moves):
     class Router:
