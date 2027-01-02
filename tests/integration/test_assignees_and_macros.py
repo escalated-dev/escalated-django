@@ -503,6 +503,25 @@ def test_a_failed_move_leaves_an_assignment_by_somebody_else(settings, agent, cu
         assert ticket.assigned_to == agent
 
 
+def test_an_assignment_is_checked_only_against_a_move_before_the_next_one(settings, agent):
+    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
+    here, there = DepartmentFactory(name="Here", slug="here"), DepartmentFactory(name="There", slug="there")
+    here.agents.add(agent)
+    ticket = TicketFactory(department=here, assigned_to=None)
+    actions = [
+        {"type": "assign_agent", "value": agent.pk},
+        {"type": "assign_agent", "value": None},
+        {"type": "set_department", "value": there.pk},
+    ]
+    workflow = SimpleNamespace(conditions={"all": []}, actions=actions)
+    preview = WorkflowEngine().dry_run(workflow, ticket)["actions"]
+    assert [row["would_execute"] for row in preview] == [True] * 3
+    executed = WorkflowEngine()._execute_actions(workflow, ticket, {})
+    assert [row["result"] for row in executed] == ["executed"] * 3
+    ticket.refresh_from_db()
+    assert (ticket.department, ticket.assigned_to) == (there, None)
+
+
 def test_a_stored_assignment_keeps_unsaved_changes_of_the_caller(agent):
     ticket = TicketFactory(subject="Old", assigned_to=None)
     ticket.subject = "Edited"
