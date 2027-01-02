@@ -84,10 +84,11 @@ class TestNewsletterHttp:
             )
         assert [call.args[1] for call in record.call_args_list] == ["hard"] * 4 + ["soft"] * 4
 
-    def test_an_ses_event_is_matched_by_the_original_message_id(self, newsletters_on):
+    @pytest.mark.parametrize("field", ["eventType", "notificationType"])
+    def test_an_ses_event_is_matched_by_the_original_message_id(self, newsletters_on, field):
         original = [{"name": "Subject", "value": "Hi"}, {"name": "Message-ID", "value": "<n-5-abc123@app.test>"}]
         mail = {"messageId": "0100019a-provider-id-000000", "headers": original}
-        event = {"eventType": "Bounce", "mail": mail, "bounce": {"bounceType": "Permanent"}}
+        event = {field: "Bounce", "mail": mail, "bounce": {"bounceType": "Permanent"}}
         with patch("escalated.views.newsletter_webhooks.NewsletterTracker.record_bounce") as record:
             Client().post(
                 "/support/escalated/webhooks/newsletter/ses/",
