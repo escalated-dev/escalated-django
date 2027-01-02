@@ -462,6 +462,24 @@ def test_a_workflow_goes_on_after_a_department_that_cannot_be_used(agent, depart
     assert (ticket.department_id, ticket.assigned_to, ticket.priority) == (None, agent, "urgent")
 
 
+def test_a_preview_shows_the_actions_a_workflow_would_refuse(settings, agent):
+    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
+    here, there = DepartmentFactory(name="Here", slug="here"), DepartmentFactory(name="There", slug="there")
+    here.agents.add(agent)
+    ticket = TicketFactory(department=here, assigned_to=None)
+    assign = {"type": "assign_agent", "value": agent.pk}
+    move, gone = ({"type": "set_department", "value": value} for value in (there.pk, 987654))
+    for actions, shown in (
+        ([assign, gone], [True, False]),
+        ([assign, move], [False, True]),
+        ([move, assign], [True, False]),
+    ):
+        result = WorkflowEngine().dry_run(SimpleNamespace(conditions={"all": []}, actions=actions), ticket)
+        assert [row["would_execute"] for row in result["actions"]] == shown
+    ticket.refresh_from_db()
+    assert (ticket.department, ticket.assigned_to) == (here, None)
+
+
 def test_a_workflow_runs_its_actions_in_their_stored_order(settings, agent):
     settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
     first, last = DepartmentFactory(name="First", slug="first"), DepartmentFactory(name="Last", slug="last")
