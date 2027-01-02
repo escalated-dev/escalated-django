@@ -240,12 +240,17 @@ class WorkflowEngine:
     def _next_department_id(self, actions):
         """
         Where the next of these actions that can move the ticket moves it to.
-        An assignee has to see the ticket there.
+        An assignee has to see the ticket there, unless the next assignment or
+        unassignment comes first.
         """
-        moves = (
-            self._department_id(action.get("value")) for action in actions if action.get("type") == "set_department"
-        )
-        return next((department_id for department_id in moves if department_id), None)
+        for action in actions:
+            if action.get("type") == "assign_agent":
+                return None
+            if action.get("type") == "set_department":
+                department_id = self._department_id(action.get("value"))
+                if department_id:
+                    return department_id
+        return None
 
     def _department_id(self, value):
         """The id of the department a ``set_department`` action names, or ``None`` when there is no such department."""
