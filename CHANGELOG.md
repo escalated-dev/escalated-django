@@ -29,6 +29,10 @@ All notable changes to this project will be documented in this file.
 - Newsletter tracking webhooks ignore a body or event of an unexpected shape. They answered 500.
 - The `locale` extra is gone. It named a package that is not on PyPI, so `pip install "escalated-django[locale]"` failed. Translations are bundled; the docs have the command to install another release of them.
 
+### Upgrading
+
+- While ticket visibility is limited, put the department change before the assignment in a workflow: an assignee is checked against the ticket as it is when the assignment runs.
+
 ## [0.8.8] - 2026-12-30
 
 ### Security

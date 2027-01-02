@@ -319,12 +319,11 @@ def lock_ticket(ticket, fields=None):
     ticket.refresh_from_db(using=primary, fields=fields, from_queryset=locked)
 
 
-def assign_stored(ticket, value, department_id=None):
+def assign_stored(ticket, value):
     """
     Assign the ticket for a stored action where it is now, and bring that up to
-    date on ``ticket`` even if the assignment is refused. ``None`` unassigns it. ``department_id`` is
-    the department the ticket is about to move to, if any. Raises as
-    ``assignable_user`` does.
+    date on ``ticket`` even if the assignment is refused. ``None`` unassigns it.
+    Raises as ``assignable_user`` does.
     """
     from escalated.models import Ticket
 
@@ -332,33 +331,8 @@ def assign_stored(ticket, value, department_id=None):
     with transaction.atomic(using=primary):
         # Only what decides who may see it: the caller may have unsaved changes.
         lock_ticket(ticket, ["department", "account_type", "account_id"])
-        ticket.assigned_to = None if value is None else assignable_user(value, ticket, department_id)
+        ticket.assigned_to = None if value is None else assignable_user(value, ticket)
         ticket.save(update_fields=["assigned_to", "updated_at"])
-
-
-def take_back_stored(ticket, value, department_id=None):
-    """
-    Unassign the ticket if it is still assigned to this user and they may not
-    have it (any more). Returns whether it did. Arguments as ``assign_stored``.
-    """
-    from escalated.models import Ticket
-    from escalated.user_keys import user_pk
-
-    with transaction.atomic(using=router.db_for_write(Ticket, instance=ticket)):
-        lock_ticket(ticket, ["department", "account_type", "account_id", "assigned_to"])
-        try:
-            still_theirs = ticket.assigned_to_id == user_pk(value)
-        except ValidationError:
-            still_theirs = False
-        if not still_theirs:
-            return False
-        try:
-            assignable_user(value, ticket, department_id)
-        except ValidationError:
-            ticket.assigned_to = None
-            ticket.save(update_fields=["assigned_to", "updated_at"])
-            return True
-        return False
 
 
 ASSIGNABLE_AGENT_LIMIT = 500
