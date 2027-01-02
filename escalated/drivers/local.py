@@ -146,11 +146,14 @@ class LocalDriver:
     def assign_ticket(self, ticket, user, agent):
         """Assign a ticket to an agent."""
         ticket.assigned_to = agent
+        changed = ["assigned_to", "updated_at"]
 
         if ticket.status == Ticket.Status.OPEN:
             ticket.status = Ticket.Status.IN_PROGRESS
+            changed.append("status")
 
-        ticket.save()
+        # Only these: a ticket read from a replica may not know its latest department.
+        ticket.save(update_fields=changed)
 
         self._log_activity(
             ticket,
