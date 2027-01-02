@@ -16,6 +16,7 @@ from datetime import timedelta
 from functools import wraps
 
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.db import router
 from django.http import JsonResponse
 from django.utils import timezone
@@ -27,7 +28,7 @@ from escalated.request_data import load_json
 from escalated.services import agent_panel
 from escalated.services.chat_availability_service import ChatAvailabilityService
 from escalated.services.chat_routing_service import ChatRoutingService
-from escalated.services.chat_session_service import ChatNotWaiting, ChatSessionService
+from escalated.services.chat_session_service import ChatSessionService
 from escalated.views import guest_verification
 from escalated.views.widget import (
     _widget_enabled,
@@ -199,7 +200,8 @@ def _start(request):
     routing_service = ChatRoutingService()
     agent = routing_service.find_available_agent(department=department, ticket=ticket)
     if agent:
-        with contextlib.suppress(ChatNotWaiting):  # An agent accepted it meanwhile.
+        # An agent accepted it meanwhile, or this one may no longer have it: the chat waits.
+        with contextlib.suppress(ValidationError):
             session_service.assign_agent(session, agent)
         # From the write database: a replica may not have the chat yet. Only these fields, to keep the loaded ticket.
         session.refresh_from_db(using=router.db_for_write(ChatSession), fields=["agent", "status"])
