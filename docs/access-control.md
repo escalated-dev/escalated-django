@@ -155,8 +155,8 @@ With `ESCALATED_TWO_FACTOR=true` (after `python manage.py migrate escalated`):
 - The challenge posts `code` or `recovery_code` to the same URL. Success
   cycles the session key, marks the session for that user and returns to the
   page they asked for. Failure is a validation error on the field sent.
-- The challenge and `disable/` share a limit of five attempts per user per
-  minute (Django's cache); then 429.
+- The challenge, `confirm/` and `disable/` share a limit of five attempts per
+  user per minute (Django's cache); then 429.
 - Every login is challenged again: the mark is cleared on Django's
   `user_logged_in` and `user_logged_out` signals.
 - Eight single-use recovery codes are issued at setup; a code that signs

@@ -4,7 +4,7 @@ from datetime import timedelta
 from django.utils import timezone
 
 from escalated.support.import_context import ImportContext
-from escalated.user_keys import user_pk
+from escalated.ticket_access import assignable_user
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +96,8 @@ class AutomationRunner:
                     ticket.status = value
                     ticket.save(update_fields=["status", "updated_at"])
                 elif action_type == "assign":
-                    ticket.assigned_to_id = user_pk(value)
+                    # No value unassigns the ticket.
+                    ticket.assigned_to = None if value is None else assignable_user(value, ticket)
                     ticket.save(update_fields=["assigned_to_id", "updated_at"])
                 elif action_type == "add_tag":
                     tag = Tag.objects.filter(name=value).first()

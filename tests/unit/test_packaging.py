@@ -34,6 +34,6 @@ def test_no_direct_url_references_in_dependencies():
     assert offenders == []
 
 
-def test_locale_extra_installs_standalone_package():
-    extra = _project().get("optional-dependencies", {}).get("locale", [])
-    assert any(req.replace(" ", "").startswith("escalated-locale>=") for req in extra)
+def test_escalated_locale_is_not_a_requirement():
+    """It is not on PyPI, so a requirement on it, also in an extra, cannot be installed."""
+    assert [req for req in _all_requirements() if req.startswith("escalated-locale")] == []

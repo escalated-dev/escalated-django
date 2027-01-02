@@ -17,6 +17,7 @@ from django.utils import timezone
 from escalated.models import Newsletter, NewsletterDelivery
 from escalated.newsletter_conf import newsletter_config, newsletters_enabled
 
+from .bounce_suppression_store import BounceSuppressionStore
 from .renderer import NewsletterRenderer
 
 log = logging.getLogger(__name__)
@@ -29,8 +30,13 @@ def _conf(key: str, default=None):
 
 
 class NewsletterDispatcher:
-    def __init__(self, renderer: NewsletterRenderer | None = None) -> None:
+    def __init__(
+        self,
+        renderer: NewsletterRenderer | None = None,
+        bounces: BounceSuppressionStore | None = None,
+    ) -> None:
         self.renderer = renderer or NewsletterRenderer()
+        self.bounces = bounces or BounceSuppressionStore()
 
     def dispatch_batch(self) -> None:
         if not newsletters_enabled():
@@ -86,7 +92,20 @@ class NewsletterDispatcher:
         nl = NL.objects.get(id=delivery_full.newsletter_id)
         delivery_full.newsletter = nl
         nl.template = NewsletterTemplate.objects.filter(id=nl.template_id).first() if nl.template_id else None
-        delivery_full.contact = Contact.objects.get(id=delivery_full.contact_id)
+        # Who may be mailed can have changed since the newsletter was planned.
+        contacts = Contact.objects.using(router.db_for_write(Contact))
+        contact = contacts.filter(id=delivery_full.contact_id).first()
+        if (
+            contact is None
+            or contact.marketing_opt_out_at is not None
+            or self.bounces.is_bounced(delivery_full.email_at_send)
+        ):
+            delivery_full.status = "suppressed"
+            delivery_full.claimed_at = None
+            delivery_full.next_attempt_at = None
+            delivery_full.save(update_fields=["status", "claimed_at", "next_attempt_at"])
+            return
+        delivery_full.contact = contact
 
         try:
             html_body = self.renderer.render(delivery_full)

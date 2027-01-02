@@ -12,6 +12,7 @@ from escalated.rendering import paginated, render_page
 from escalated.request_data import request_data
 from escalated.serializers import CustomerTicketSerializer, DepartmentSerializer
 from escalated.services.ticket_service import TicketService
+from escalated.views.widget import active_department, ticket_field_errors
 
 
 @login_required
@@ -77,7 +78,7 @@ def ticket_store(request):
     data = {
         "subject": request_data(request).get("subject", ""),
         "description": request_data(request).get("description", ""),
-        "priority": request_data(request).get("priority", get_setting("DEFAULT_PRIORITY")),
+        "priority": request_data(request).get("priority") or get_setting("DEFAULT_PRIORITY"),
         "department_id": request_data(request).get("department_id") or None,
     }
 
@@ -87,6 +88,11 @@ def ticket_store(request):
         errors["subject"] = _("Subject is required.")
     if not data["description"].strip():
         errors["description"] = _("Description is required.")
+    for field, message in ticket_field_errors(subject=data["subject"], priority=data["priority"]).items():
+        errors[field] = _(message)
+    department, department_error = active_department(data["department_id"])
+    if department_error:
+        errors["department_id"] = _(department_error)
 
     if errors:
         return render_page(
@@ -101,6 +107,7 @@ def ticket_store(request):
             },
         )
 
+    data["department_id"] = department.pk if department else None
     ticket = service.create(request.user, data)
 
     # Handle file attachments

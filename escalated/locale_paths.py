@@ -11,9 +11,9 @@ at::
 that depend on a git URL, so escalated-django also bundles a copy of
 those catalogues at `escalated/_central_locale/locale/` (vendored from a
 tagged escalated-locale release by `scripts/sync_central_locale.py`).
-When the `escalated_locale` package is installed
-(`pip install escalated-django[locale]`) it wins; otherwise the bundled
-copy is used.
+When the `escalated_locale` package is installed from its repository
+(docs/frontend-integration.md has the command) it wins; otherwise the
+bundled copy is used.
 
 Host projects compose Django's `LOCALE_PATHS` with the plugin-local
 override winning over the central catalogues, e.g.::

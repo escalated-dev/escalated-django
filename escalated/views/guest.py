@@ -20,6 +20,7 @@ from escalated.serializers import (
     DepartmentSerializer,
 )
 from escalated.views import guest_verification
+from escalated.views.widget import _apply_guest_policy, active_department, ticket_field_errors
 
 
 def _guest_tickets_enabled():
@@ -80,8 +81,9 @@ def ticket_store(request):
     email = (data.get("guest_email") or data.get("email") or "").strip()
     subject = data.get("subject", "").strip()
     description = data.get("description", "").strip()
-    priority = data.get("priority", get_setting("DEFAULT_PRIORITY"))
+    priority = data.get("priority") or get_setting("DEFAULT_PRIORITY")
     department_id = data.get("department_id") or None
+    department, department_error = active_department(department_id)
     proof = {
         "verification_id": (data.get("verification_id") or "").strip(),
         "verification_code": (data.get("verification_code") or "").strip(),
@@ -97,6 +99,10 @@ def ticket_store(request):
         errors["subject"] = _("Subject is required.")
     if not description:
         errors["description"] = _("Description is required.")
+    for field, message in ticket_field_errors(name, subject, priority).items():
+        errors["guest_name" if field == "name" else field] = _(message)
+    if department_error:
+        errors["department_id"] = _(department_error)
     errors.update({field: _(message) for field, message in guest_verification.proof_errors(proof).items()})
 
     def invalid(errors):
@@ -130,8 +136,6 @@ def ticket_store(request):
 
         # Apply the admin-configured guest policy. See
         # escalated.views.widget._apply_guest_policy for the mode reference.
-        from escalated.views.widget import _apply_guest_policy
-
         attrs = _apply_guest_policy(
             {
                 "guest_name": name,
@@ -139,7 +143,7 @@ def ticket_store(request):
                 "subject": subject,
                 "description": description,
                 "priority": priority,
-                "department_id": department_id,
+                "department": department,
                 "contact": contact,
             }
         )

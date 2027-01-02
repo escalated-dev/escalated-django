@@ -3,13 +3,13 @@
 ``guest/``, ``widget/`` and the mobile API). See docs/guest-access.md.
 """
 
-import json
 import logging
 
 from django.http import JsonResponse
 
 from escalated import guest_access, guest_throttle
 from escalated.models import EscalatedSetting, Ticket
+from escalated.request_data import load_json
 
 logger = logging.getLogger("escalated")
 
@@ -21,8 +21,8 @@ def json_body(request):
     content_type = (request.content_type or "").split(";")[0].strip().lower()
     if content_type == "application/json":
         try:
-            body = json.loads(request.body or b"{}")
-        except (ValueError, UnicodeDecodeError):
+            body = load_json(request.body or b"{}")
+        except ValueError:
             return {}
         return body if isinstance(body, dict) else {}
     return {key: request.POST.get(key) for key in request.POST}

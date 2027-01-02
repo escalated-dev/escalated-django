@@ -61,6 +61,30 @@ class TestNewsletterHttp:
         assert resp.status_code == 200
         assert resp.json() == {"ok": True}
 
+    @pytest.mark.parametrize("provider", ["postmark", "mailgun", "ses", "sendgrid"])
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "[]",
+            "1",
+            "null",
+            "",
+            "not json",
+            b"\xff",
+            '[1, {"event": "bounce", "type": "blocked", "reason": {"a": 1}}]',
+            '{"event-data": [1]}',
+            '{"event-data": {"event": "failed", "message": [1], "delivery-status": "x"}}',
+            '{"event-data": {"event": "failed", "message": {"headers": null}}}',
+            '{"eventType": "Click", "mail": "x", "click": "x"}',
+            '{"Message": "[1]", "eventType": "Bounce", "mail": [1], "bounce": "x"}',
+        ],
+    )
+    def test_webhooks_ignore_a_body_of_another_shape(self, newsletters_on, provider, body):
+        response = Client().post(
+            f"/support/escalated/webhooks/newsletter/{provider}/", data=body, content_type="application/json"
+        )
+        assert response.status_code == 200
+
     def test_view_in_browser_always_200(self, admin_client, newsletters_on):
         resp = admin_client.get("/support/escalated/n/v/missing/")
         assert resp.status_code == 200

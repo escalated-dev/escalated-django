@@ -1,6 +1,7 @@
 """Only staff can be given tickets, and a macro does only what its user may do."""
 
 import json
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -9,13 +10,27 @@ from django.core.management import call_command
 from django.urls import reverse
 
 from escalated.access import required_for
-from escalated.models import AgentProfile, ApiToken, ChatSession, Macro, Permission, Role, Ticket, TicketStatus
+from escalated.models import (
+    AgentProfile,
+    ApiToken,
+    Automation,
+    ChatSession,
+    EscalationRule,
+    Macro,
+    Permission,
+    Role,
+    Ticket,
+    TicketStatus,
+)
+from escalated.services.automation_runner import AutomationRunner
 from escalated.services.chat_availability_service import ChatAvailabilityService
 from escalated.services.chat_routing_service import ChatRoutingService
 from escalated.services.chat_session_service import ChatChanged, ChatNotWaiting, ChatSessionService
+from escalated.services.escalation_service import EscalationService
 from escalated.services.macro_service import MacroService
+from escalated.services.workflow_engine import WorkflowEngine
 from escalated.ticket_access import ticket_access
-from tests.factories import DepartmentFactory, TicketFactory, UserFactory
+from tests.factories import DepartmentFactory, EscalationRuleFactory, TicketFactory, UserFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -337,3 +352,59 @@ def test_the_content_type_does_not_change_the_permission_needed(
     role.permissions.add(Permission.objects.get(slug=slug))
     assert send().status_code in (200, 201, 302)
     assert changed()
+
+
+def _assign_by(kind, value, ticket, **more):
+    """Assign the ticket through a stored rule of the given kind, which also raises the priority."""
+    if kind == "escalation":
+        EscalationRuleFactory(
+            trigger_type="sla_breach", actions={"set_priority": "urgent", "assign_to_id": value, **more}
+        )
+        EscalationService.evaluate_all()
+        return
+    name = "assign_agent" if kind == "workflow" else "assign"
+    actions = [{"type": name, "value": value}, {"type": "change_priority", "value": "urgent"}]
+    if kind == "workflow":
+        WorkflowEngine()._execute_actions(SimpleNamespace(actions=actions), ticket, {})
+    else:
+        Automation.objects.create(name="A", conditions=[], actions=actions)
+        AutomationRunner().run()
+
+
+@pytest.mark.parametrize("kind", ["workflow", "automation", "escalation"])
+def test_stored_rules_assign_tickets_to_staff_only(kind, agent, customer):
+    inactive = UserFactory(username="gone", is_staff=True, is_active=False)
+    for value, assignee in (
+        (customer.pk, None),
+        (inactive.pk, None),
+        (999999, None),
+        ("nobody", None),
+        (str(agent.pk), agent),
+    ):
+        ticket = TicketFactory(assigned_to=None, priority="low", sla_first_response_breached=True)
+        _assign_by(kind, value, ticket)
+        ticket.refresh_from_db()
+        assert (ticket.assigned_to, ticket.priority) == (assignee, "urgent"), value
+        EscalationRule.objects.all().delete()
+        Automation.objects.all().delete()
+
+
+@pytest.mark.parametrize("kind", ["workflow", "automation"])
+def test_stored_rules_can_still_unassign(kind, agent):
+    ticket = TicketFactory(assigned_to=agent)
+    _assign_by(kind, None, ticket)
+    ticket.refresh_from_db()
+    assert ticket.assigned_to is None
+
+
+def test_an_escalation_rule_checks_the_assignee_in_the_department_it_moves_to(settings, agent):
+    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
+    there = DepartmentFactory(name="There", slug="there")
+    target = UserFactory(username="target")
+    there.agents.add(target)
+    for user, assignee in ((agent, None), (target, target)):
+        ticket = TicketFactory(assigned_to=None, sla_first_response_breached=True)
+        _assign_by("escalation", user.pk, ticket, department_id=there.pk)
+        ticket.refresh_from_db()
+        assert (ticket.department, ticket.assigned_to) == (there, assignee)
+        EscalationRule.objects.all().delete()

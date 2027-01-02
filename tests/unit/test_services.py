@@ -219,7 +219,7 @@ class TestEscalationService:
         assert actions == 0
 
     def test_evaluate_assigns_to_agent(self):
-        agent = UserFactory(username="escalation_agent")
+        agent = UserFactory(username="escalation_agent", is_staff=True)
         EscalationRuleFactory(
             trigger_type=EscalationRule.TriggerType.SLA_BREACH,
             conditions={},

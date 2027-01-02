@@ -7,7 +7,6 @@ Django's cache framework to prevent abuse.
 """
 
 import hmac
-import json
 import time
 
 from django.core.cache import cache
@@ -19,6 +18,7 @@ from django.views.decorators.http import require_GET, require_POST, require_safe
 from escalated import guest_access, guest_throttle, kb_guards
 from escalated.conf import get_setting
 from escalated.models import Article, Contact, Department, EscalatedSetting, Ticket
+from escalated.request_data import load_json
 from escalated.services import agent_panel
 from escalated.signals import ticket_created
 from escalated.views import guest_verification
@@ -120,10 +120,22 @@ def active_department(value):
         return invalid
     try:
         department_id = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return invalid
     department = Department.objects.filter(pk=department_id, is_active=True).first()
     return (department, None) if department else invalid
+
+
+def ticket_field_errors(name=None, subject=None, priority=None):
+    """Messages for submitted ticket fields that do not fit the ticket. An empty field is not checked."""
+    errors = {}
+    for field, value in (("name", name), ("subject", subject)):
+        limit = Ticket._meta.get_field("guest_name" if field == "name" else field).max_length
+        if value and len(value) > limit:
+            errors[field] = f"The {field} may not be longer than {limit} characters."
+    if priority and priority not in (*Ticket.Priority.values, get_setting("DEFAULT_PRIORITY")):
+        errors["priority"] = "The selected priority is invalid."
+    return errors
 
 
 def contract_validation_error(errors):
@@ -278,8 +290,8 @@ def _create_ticket(request, contract):
         return None, guest_throttle.too_many_requests(retry_after, json=True)
 
     try:
-        body = json.loads(request.body)
-    except (json.JSONDecodeError, ValueError):
+        body = load_json(request.body)
+    except ValueError:
         body = None
     if not isinstance(body, dict):
         return None, JsonResponse({"error": "Invalid JSON", "message": "Invalid JSON"}, status=400)
@@ -298,6 +310,8 @@ def _create_ticket(request, contract):
         errors["subject"] = "Subject is required"
     if not description:
         errors["description"] = "Description is required"
+    priority = body.get("priority") or get_setting("DEFAULT_PRIORITY")
+    errors.update(ticket_field_errors(name, subject, priority))
     department, department_error = active_department(body.get("department_id"))
     if department_error:
         errors["department_id"] = department_error
@@ -312,7 +326,6 @@ def _create_ticket(request, contract):
             return None, contract_validation_error(errors)
         return None, JsonResponse({"errors": errors}, status=400)
 
-    priority = body.get("priority", get_setting("DEFAULT_PRIORITY"))
     metadata = WidgetMetadata.clean(body.get("metadata"), request)
 
     def create():
@@ -414,7 +427,7 @@ def widget_ticket_status(request, reference):
     if not header.startswith("Bearer "):
         return not_found
     ticket = guest_access.resolve(header[7:].strip())
-    if ticket is None or not hmac.compare_digest(str(ticket.reference), str(reference)):
+    if ticket is None or not hmac.compare_digest(str(ticket.reference).encode(), str(reference).encode()):
         return not_found
     # The customer is on the site (only agent pages ever show it).
     agent_panel.quietly(agent_panel.see_ticket_customer, ticket)

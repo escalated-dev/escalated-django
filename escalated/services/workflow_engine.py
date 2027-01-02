@@ -7,6 +7,7 @@ from django.utils.text import slugify
 
 from escalated.event_names import aliases_of, canonical_event
 from escalated.outbound_security import post_webhook
+from escalated.ticket_access import assignable_user
 from escalated.user_keys import user_pk
 
 logger = logging.getLogger("escalated")
@@ -195,7 +196,8 @@ class WorkflowEngine:
                 ticket.status = value
                 ticket.save()
             elif action_type == "assign_agent":
-                ticket.assigned_to_id = user_pk(value)
+                # No value unassigns the ticket.
+                ticket.assigned_to = None if value is None else assignable_user(value, ticket)
                 ticket.save()
             elif action_type == "change_priority":
                 ticket.priority = value

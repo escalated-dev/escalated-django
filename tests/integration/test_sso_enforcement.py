@@ -125,6 +125,15 @@ def test_the_settings_page_masks_secrets_and_lists_the_endpoints(client, setting
     assert EscalatedSetting.get("sso_provider") == "jwt"
 
 
+def test_the_oauth_callback_refuses_a_state_that_is_not_ascii(client, settings):
+    turn_on(settings)
+    configure(sso_provider="oauth")
+    session = client.session
+    session["escalated_sso_oauth_state"] = "abc"
+    session.save()
+    assert refused(client.get("/support/sso/oauth/callback/", {"code": "c", "state": "abcé"}))
+
+
 # --- SAML ------------------------------------------------------------------------------
 
 

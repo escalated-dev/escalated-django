@@ -111,6 +111,8 @@ def two_factor_confirm(request):
         return HttpResponseForbidden("Agent access required.")
     if request.method != "POST":
         return HttpResponse(status=405)
+    if _throttled(request):
+        return _too_many_attempts()
     code = str(_data(request).get("code", "")).strip()
     two_factor = TwoFactor.objects.filter(user=request.user, confirmed_at__isnull=True).first()
     if len(code) != 6 or two_factor is None or not TwoFactorService().verify_and_consume(two_factor, code):
@@ -174,7 +176,7 @@ def two_factor_disable(request):
 
 
 def _throttled(request):
-    """Attempts per user, shared by the challenge and turning two-factor off."""
+    """Attempts per user, shared by the challenge, confirming a setup and turning two-factor off."""
     bucket = int(timezone.now().timestamp()) // VERIFY_WINDOW
     key = f"escalated:two_factor_verify:{request.user.pk}:{bucket}"
     if cache.add(key, 1, VERIFY_WINDOW + 5):
