@@ -2,6 +2,7 @@ import json
 import logging
 import re
 
+from django.core.exceptions import ValidationError
 from django.db import router
 from django.utils import timezone
 from django.utils.text import slugify
@@ -9,7 +10,7 @@ from django.utils.text import slugify
 from escalated.event_names import aliases_of, canonical_event
 from escalated.outbound_security import post_webhook
 from escalated.request_data import row_id
-from escalated.ticket_access import assign_stored
+from escalated.ticket_access import assign_stored, assignable_user
 from escalated.user_keys import user_pk
 
 logger = logging.getLogger("escalated")
@@ -58,14 +59,27 @@ class WorkflowEngine:
 
     def dry_run(self, workflow, ticket):
         matched = self.evaluate_conditions(workflow.conditions, ticket)
-        actions_preview = [
-            {
-                "type": a.get("type"),
-                "value": self._interpolate(str(a.get("value", "")), ticket),
-                "would_execute": matched,
-            }
-            for a in (workflow.actions or [])
-        ]
+        actions = workflow.actions or []
+        actions_preview = []
+        moved_to = None
+        for done, action in enumerate(actions, 1):
+            applicable = True
+            if action.get("type") == "set_department":
+                department_id = self._department_id(action.get("value"))
+                applicable = department_id is not None
+                moved_to = department_id or moved_to
+            elif action.get("type") == "assign_agent" and action.get("value") is not None:
+                try:
+                    assignable_user(action["value"], ticket, self._next_department_id(actions[done:]) or moved_to)
+                except ValidationError:
+                    applicable = False
+            actions_preview.append(
+                {
+                    "type": action.get("type"),
+                    "value": self._interpolate(str(action.get("value", "")), ticket),
+                    "would_execute": matched and applicable,
+                }
+            )
         return {"matched": matched, "actions": actions_preview}
 
     def process_delayed_actions(self):
