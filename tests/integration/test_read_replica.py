@@ -9,7 +9,7 @@ from django.test import Client
 from django.urls import reverse
 
 from escalated.models import AgentProfile, ChatSession, Contact, EscalatedSetting, Ticket
-from tests.factories import DepartmentFactory, UserFactory
+from tests.factories import DepartmentFactory, SlaPolicyFactory, UserFactory
 from tests.guest_proof import proof
 
 pytestmark = [
@@ -75,6 +75,7 @@ def widget_on(db):
 
 @pytest.mark.parametrize("surface", ["guest", "widget", "mobile", "chat"])
 def test_a_guest_opens_a_ticket(use_replica, surface):
+    policy = SlaPolicyFactory(is_default=True)
     contact = Contact.objects.create(email=EMAIL, name="Ann")
     code = proof(EMAIL, "chat" if surface == "chat" else "ticket")
     use_replica()
@@ -84,10 +85,13 @@ def test_a_guest_opens_a_ticket(use_replica, surface):
     assert not Ticket.unrestricted.using("replica").exists()
     ticket = Ticket.unrestricted.using("default").get()
     assert ticket.department_id == department.pk
+    assert ticket.sla_policy_id == policy.pk
     assert ticket.contact_id == (None if surface == "chat" else contact.pk)
 
 
-def test_a_chat_goes_to_an_available_agent(use_replica):
+@pytest.mark.parametrize("visibility", ["all", "department"])
+def test_a_chat_goes_to_an_available_agent(use_replica, settings, visibility):
+    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": visibility}
     department = DepartmentFactory()
     agent = UserFactory(username="agent")
     department.agents.add(agent)

@@ -665,3 +665,21 @@ def test_an_assignment_keeps_a_department_change_the_loaded_ticket_does_not_know
     TicketService().assign(ticket, agent, agent)
     stored = Ticket.objects.get(pk=ticket.pk)
     assert (stored.department, stored.assigned_to, stored.status) == (there, agent, "in_progress")
+    assert ticket.department == there
+
+
+def test_an_assignment_does_not_reopen_a_ticket_closed_meanwhile(agent):
+    ticket = TicketFactory(assigned_to=None, status="open")
+    Ticket.objects.filter(pk=ticket.pk).update(status="closed")
+    TicketService().assign(ticket, agent, agent)
+    assert Ticket.objects.get(pk=ticket.pk).status == "closed"
+
+
+def test_a_transferred_chat_waits_when_the_agent_found_for_it_may_not_have_it(agent, customer):
+    department = DepartmentFactory(name="There", slug="there")
+    _, session = ChatSessionService().start_chat(name="Ann", email="ann@example.com", department=None, subject=None)
+    ChatSessionService().assign_agent(session, agent)
+    with patch.object(ChatRoutingService, "find_available_agent", return_value=customer):
+        ChatSessionService().transfer_chat(session, agent, to_department=department)
+    stored = ChatSession.objects.get(pk=session.pk)
+    assert (stored.status, stored.agent_id, stored.ticket.department) == ("waiting", None, department)

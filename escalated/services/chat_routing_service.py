@@ -1,5 +1,7 @@
 import random
 
+from django.db import router
+
 from escalated.models import ChatRoutingRule, ChatSession
 from escalated.services.chat_availability_service import ChatAvailabilityService
 
@@ -30,7 +32,7 @@ class ChatRoutingService:
         for agent in agents:
             from escalated.ticket_access import allows_ticket
 
-            if ticket is not None and not allows_ticket(agent, ticket):
+            if ticket is not None and not allows_ticket(agent, ticket, using=router.db_for_write(type(ticket))):
                 continue
             active_count = ChatSession.objects.filter(
                 agent=agent,

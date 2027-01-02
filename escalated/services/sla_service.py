@@ -1,6 +1,7 @@
 import logging
 from datetime import datetime, timedelta
 
+from django.db import router
 from django.db.models import Case, IntegerField, Q, Value, When
 from django.utils import timezone
 
@@ -19,7 +20,8 @@ class SlaService:
 
     @staticmethod
     def select_policy(ticket):
-        policies = SlaPolicy.objects.filter(is_active=True)
+        # From the write database: the ticket it is for is saved there.
+        policies = SlaPolicy.objects.using(router.db_for_write(SlaPolicy)).filter(is_active=True)
         if get_setting("SLA").get("TARGETED", False):
             policies = (
                 policies.filter(

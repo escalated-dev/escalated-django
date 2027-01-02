@@ -180,9 +180,10 @@ class ChatSessionService:
 
             agent = ChatRoutingService().find_available_agent(department=to_department, ticket=ticket)
             if agent is not None:
-                with contextlib.suppress(ChatNotWaiting):
+                # An agent accepted it meanwhile, or this one may no longer have it: the chat waits.
+                with contextlib.suppress(ValidationError):
                     self.assign_agent(session, agent)
-                session.refresh_from_db()
+                session.refresh_from_db(using=router.db_for_write(ChatSession))
 
         return session
 

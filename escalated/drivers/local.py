@@ -27,6 +27,7 @@ from escalated.signals import (
     ticket_unassigned,
     ticket_updated,
 )
+from escalated.ticket_access import lock_ticket
 
 logger = logging.getLogger("escalated")
 
@@ -145,15 +146,15 @@ class LocalDriver:
 
     def assign_ticket(self, ticket, user, agent):
         """Assign a ticket to an agent."""
-        ticket.assigned_to = agent
-        changed = ["assigned_to", "updated_at"]
-
-        if ticket.status == Ticket.Status.OPEN:
-            ticket.status = Ticket.Status.IN_PROGRESS
-            changed.append("status")
-
-        # Only these: a ticket read from a replica may not know its latest department.
-        ticket.save(update_fields=changed)
+        with transaction.atomic(using=router.db_for_write(Ticket, instance=ticket)):
+            # Somebody may have moved or closed it since it was loaded.
+            lock_ticket(ticket, ["department", "account_type", "account_id", "status"])
+            ticket.assigned_to = agent
+            changed = ["assigned_to", "updated_at"]
+            if ticket.status == Ticket.Status.OPEN:
+                ticket.status = Ticket.Status.IN_PROGRESS
+                changed.append("status")
+            ticket.save(update_fields=changed)
 
         self._log_activity(
             ticket,
