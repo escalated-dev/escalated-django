@@ -233,7 +233,11 @@ class WorkflowEngine:
                 if tag:
                     ticket.tags.remove(tag)
             elif action_type == "set_department":
-                ticket.department_id = int(value)
+                # Looked up first: an unknown id left on the ticket would fail the later actions too.
+                department_id = self._department_id(value)
+                if department_id is None:
+                    raise ValueError(f"no department {value}")
+                ticket.department_id = department_id
                 ticket.save()
             elif action_type == "add_note":
                 Reply.objects.create(
