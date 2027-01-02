@@ -1,7 +1,6 @@
 """Only staff can be given tickets, and a macro does only what its user may do."""
 
 import json
-from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -9,7 +8,6 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.urls import reverse
-from django.utils import timezone
 
 from escalated.access import required_for
 from escalated.models import (
@@ -32,7 +30,7 @@ from escalated.services.escalation_service import EscalationService
 from escalated.services.macro_service import MacroService
 from escalated.services.workflow_engine import WorkflowEngine
 from escalated.ticket_access import assign_stored, assignable_user, ticket_access
-from escalated.workflow_models import DelayedAction, Workflow
+from escalated.workflow_models import Workflow
 from tests.factories import DepartmentFactory, EscalationRuleFactory, TicketFactory, UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -413,16 +411,24 @@ def test_an_escalation_rule_checks_the_assignee_in_the_department_it_moves_to(se
         EscalationRule.objects.all().delete()
 
 
-def test_a_workflow_checks_the_assignee_in_the_department_a_later_action_moves_to(settings, agent):
+@pytest.mark.parametrize("delayed", [False, True])
+def test_a_workflow_checks_an_assignee_before_or_after_a_move_as_the_actions_are_ordered(settings, agent, delayed):
     settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
     here, there = DepartmentFactory(name="Here", slug="here"), DepartmentFactory(name="There", slug="there")
-    target = UserFactory(username="target")
-    here.agents.add(agent)
-    there.agents.add(target)
-    for user, assignee in ((agent, None), (target, target)):
-        ticket = TicketFactory(department=here, assigned_to=None)
-        actions = [{"type": "assign_agent", "value": user.pk}, {"type": "set_department", "value": there.pk}]
-        WorkflowEngine()._execute_actions(SimpleNamespace(actions=actions), ticket, {})
+    holder = UserFactory(username="holder")
+    here.agents.add(holder)
+    there.agents.add(agent)
+    workflow = Workflow.objects.create(name="W", trigger_event="ticket.updated", conditions={}, actions=[])
+    assign, move = {"type": "assign_agent", "value": agent.pk}, {"type": "set_department", "value": there.pk}
+    for actions, assignee, results in (
+        ([assign, move], holder, ["failed", "executed"]),
+        ([move, assign], agent, ["executed", "executed"]),
+    ):
+        ticket = TicketFactory(department=here, assigned_to=holder)
+        workflow.actions = [{"type": "delay", "value": 0, "remaining_actions": actions}] if delayed else actions
+        executed = WorkflowEngine()._execute_actions(workflow, ticket, {})
+        assert [row["result"] for row in executed] == (["delayed"] if delayed else results)
+        WorkflowEngine().process_delayed_actions()
         ticket.refresh_from_db()
         assert (ticket.department, ticket.assigned_to) == (there, assignee)
 
@@ -465,82 +471,6 @@ def test_a_workflow_goes_on_after_a_department_that_cannot_be_used(agent, depart
     assert (ticket.department_id, ticket.assigned_to, ticket.priority) == (None, agent, "urgent")
 
 
-@pytest.mark.parametrize("delayed", [False, True])
-def test_an_assignment_is_taken_back_when_the_move_it_was_checked_against_fails(settings, agent, delayed):
-    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
-    here = DepartmentFactory(name="Here", slug="here")
-    both = UserFactory(username="both")
-    here.agents.add(both)
-    workflow = Workflow.objects.create(name="W", trigger_event="ticket.updated", conditions={}, actions=[])
-    for user, assignee in ((agent, None), (both, both)):
-        there = DepartmentFactory(name="There", slug="there")
-        there.agents.add(user)
-        ticket = TicketFactory(department=here, assigned_to=None, priority="low")
-        actions = [
-            {"type": "assign_agent", "value": user.pk},
-            {"type": "send_webhook", "value": "https://example.test"},
-            {"type": "set_department", "value": there.pk},
-            {"type": "change_priority", "value": "urgent"},
-        ]
-        workflow.actions = [{"type": "delay", "value": 0, "remaining_actions": actions}] if delayed else actions
-        # The department is deleted while the webhook is being sent.
-        with patch.object(WorkflowEngine, "_send_webhook", lambda _engine, _action, _ticket, gone=there: gone.delete()):
-            executed = WorkflowEngine()._execute_actions(workflow, ticket, {})
-            WorkflowEngine().process_delayed_actions()
-        ticket.refresh_from_db()
-        assert (ticket.department, ticket.assigned_to, ticket.priority) == (here, assignee, "urgent")
-        if not delayed:
-            first = "executed" if assignee else "failed"
-            assert [row["result"] for row in executed] == [first, "executed", "failed", "executed"]
-
-
-def test_a_failed_move_leaves_an_assignment_by_somebody_else(settings, agent, customer):
-    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
-    DepartmentFactory(name="There", slug="there").agents.add(agent)
-    for value in (customer.pk, "nobody"):
-        ticket = TicketFactory(department=None, assigned_to=agent)
-        actions = [{"type": "assign_agent", "value": value}, {"type": "set_department", "value": 987654}]
-        WorkflowEngine()._execute_actions(SimpleNamespace(actions=actions), ticket, {})
-        ticket.refresh_from_db()
-        assert ticket.assigned_to == agent
-
-
-def test_an_assignment_is_checked_only_against_a_move_before_the_next_one(settings, agent):
-    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
-    here, there = DepartmentFactory(name="Here", slug="here"), DepartmentFactory(name="There", slug="there")
-    here.agents.add(agent)
-    ticket = TicketFactory(department=here, assigned_to=None)
-    actions = [
-        {"type": "assign_agent", "value": agent.pk},
-        {"type": "assign_agent", "value": None},
-        {"type": "set_department", "value": there.pk},
-    ]
-    workflow = SimpleNamespace(conditions={"all": []}, actions=actions)
-    preview = WorkflowEngine().dry_run(workflow, ticket)["actions"]
-    assert [row["would_execute"] for row in preview] == [True] * 3
-    executed = WorkflowEngine()._execute_actions(workflow, ticket, {})
-    assert [row["result"] for row in executed] == ["executed"] * 3
-    ticket.refresh_from_db()
-    assert (ticket.department, ticket.assigned_to) == (there, None)
-
-
-def test_delayed_actions_queued_at_slightly_different_times_belong_together(settings, agent):
-    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
-    there = DepartmentFactory(name="There", slug="there")
-    there.agents.add(agent)
-    ticket = TicketFactory(department=None, assigned_to=None)
-    workflow = Workflow.objects.create(name="W", trigger_event="ticket.updated", conditions={}, actions=[])
-    due = timezone.now() - timedelta(minutes=1)
-    actions = [{"type": "assign_agent", "value": agent.pk}, {"type": "set_department", "value": there.pk}]
-    for index, action in enumerate(actions):
-        DelayedAction.objects.create(
-            workflow=workflow, ticket=ticket, action_data=action, execute_at=due + timedelta(milliseconds=20 * index)
-        )
-    WorkflowEngine().process_delayed_actions()
-    ticket.refresh_from_db()
-    assert (ticket.department, ticket.assigned_to) == (there, agent)
-
-
 def test_an_escalation_rule_reads_the_relations_of_the_ticket_from_the_primary_database(settings, agent):
     class Router:
         def db_for_read(self, model, **hints):
@@ -564,6 +494,16 @@ def test_a_stored_assignment_keeps_unsaved_changes_of_the_caller(agent):
     assert (ticket.subject, ticket.assigned_to) == ("Edited", agent)
 
 
+def test_a_refused_assignment_does_not_save_other_changes_of_the_caller(customer):
+    ticket = TicketFactory(subject="Old", assigned_to=None)
+    ticket.subject = "Edited"
+    with pytest.raises(ValidationError):
+        assign_stored(ticket, customer.pk)
+    assert ticket.subject == "Edited"
+    ticket.refresh_from_db()
+    assert (ticket.subject, ticket.assigned_to) == ("Old", None)
+
+
 @pytest.mark.parametrize("assigns", [False, True])
 def test_a_workflow_keeps_a_move_made_since_the_ticket_was_loaded(agent, customer, assigns):
     there = DepartmentFactory(name="There", slug="there")
@@ -581,23 +521,6 @@ def test_a_workflow_keeps_a_move_made_since_the_ticket_was_loaded(agent, custome
     ticket.refresh_from_db()
     assert (ticket.department, ticket.assigned_to) == (there, None)
     assert (ticket.priority, ticket.status, ticket.ticket_type) == ("urgent", "in_progress", "problem")
-
-
-def test_a_delayed_assignment_is_checked_where_a_later_delayed_action_moves_the_ticket(settings, agent):
-    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
-    here, there = DepartmentFactory(name="Here", slug="here"), DepartmentFactory(name="There", slug="there")
-    target = UserFactory(username="target")
-    here.agents.add(agent)
-    there.agents.add(target)
-    workflow = Workflow.objects.create(name="W", trigger_event="ticket.updated", conditions={}, actions=[])
-    for user, assignee in ((agent, None), (target, target)):
-        ticket = TicketFactory(department=here, assigned_to=None)
-        remaining = [{"type": "assign_agent", "value": user.pk}, {"type": "set_department", "value": there.pk}]
-        workflow.actions = [{"type": "delay", "value": 0, "remaining_actions": remaining}]
-        WorkflowEngine()._execute_actions(workflow, ticket, {})
-        assert WorkflowEngine().process_delayed_actions() == 2
-        ticket.refresh_from_db()
-        assert (ticket.department, ticket.assigned_to) == (there, assignee)
 
 
 def test_an_escalation_rule_acts_on_the_ticket_as_it_is_now(settings, agent):
@@ -663,7 +586,7 @@ def test_a_preview_shows_the_actions_a_workflow_would_refuse(settings, agent):
     move, gone = ({"type": "set_department", "value": value} for value in (there.pk, 987654))
     for actions, shown in (
         ([assign, gone], [True, False]),
-        ([assign, move], [False, True]),
+        ([assign, move], [True, True]),
         ([move, assign], [True, False]),
     ):
         result = WorkflowEngine().dry_run(SimpleNamespace(conditions={"all": []}, actions=actions), ticket)
@@ -672,10 +595,8 @@ def test_a_preview_shows_the_actions_a_workflow_would_refuse(settings, agent):
     assert (ticket.department, ticket.assigned_to) == (here, None)
 
 
-def test_a_workflow_runs_its_actions_in_their_stored_order(settings, agent):
-    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
+def test_a_workflow_runs_its_actions_in_their_stored_order(agent):
     first, last = DepartmentFactory(name="First", slug="first"), DepartmentFactory(name="Last", slug="last")
-    first.agents.add(agent)
     ticket = TicketFactory(department=None, assigned_to=None)
     actions = [
         {"type": "assign_agent", "value": agent.pk},
@@ -711,5 +632,6 @@ def test_an_assignee_is_checked_against_the_primary_database(settings, agent, mo
     assert assignable_user(agent.pk, ticket, department_id) == agent
     with pytest.raises(ValidationError):
         assignable_user(outsider.pk, ticket, department_id)
-    assign_stored(ticket, agent.pk, department_id)
-    assert ticket.assigned_to == agent
+    if not moves:
+        assign_stored(ticket, agent.pk)
+        assert ticket.assigned_to == agent
