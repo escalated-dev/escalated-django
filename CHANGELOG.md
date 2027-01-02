@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.8.9] - 2027-01-01
+
 ### Security
 
 - Workflows, automations and escalation rules assign a ticket only to active staff who may see it. An action that names somebody else is skipped and logged, and the other actions run.
