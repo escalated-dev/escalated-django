@@ -241,7 +241,8 @@ class Contact(models.Model):
     @classmethod
     def find_or_create_by_email(cls, email: str, name: str | None = None) -> "Contact":
         normalized = (email or "").strip().lower()
-        existing = cls.objects.filter(email=normalized).first()
+        # From the write database: a ticket created there refers to the contact.
+        existing = cls.objects.using(router.db_for_write(cls)).filter(email=normalized).first()
         if existing:
             if not existing.name and name:
                 existing.name = name
