@@ -506,13 +506,52 @@ def test_a_delayed_assignment_is_checked_where_a_later_delayed_action_moves_the_
         assert (ticket.department, ticket.assigned_to) == (there, assignee)
 
 
+def test_an_escalation_rule_acts_on_the_ticket_as_it_is_now(settings, agent):
+    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
+    here, there = DepartmentFactory(name="Here", slug="here"), DepartmentFactory(name="There", slug="there")
+    target = UserFactory(username="target")
+    here.agents.add(agent)
+    there.agents.add(target)
+    for user, assignee in ((agent, None), (target, target)):
+        ticket = TicketFactory(department=here, assigned_to=None, priority="low", sla_resolution_breached=True)
+        rule = EscalationRuleFactory(actions={"set_priority": "urgent", "assign_to_id": user.pk})
+        # Moved by somebody else after the rules loaded it.
+        Ticket.objects.filter(pk=ticket.pk).update(department=there)
+        assert EscalationService._execute_actions(ticket, rule)
+        ticket.refresh_from_db()
+        assert (ticket.department, ticket.assigned_to, ticket.priority) == (there, assignee, "urgent")
+
+
+@pytest.mark.parametrize("change", ["closed", "deleted", "answered"])
+def test_an_escalation_rule_leaves_a_ticket_it_no_longer_applies_to(change):
+    ticket = TicketFactory(priority="low", sla_resolution_breached=True)
+    EscalationRuleFactory(actions={"set_priority": "urgent", "escalate": True})
+    matches = EscalationService._matches_conditions
+    row = Ticket.objects.filter(pk=ticket.pk)
+
+    def changed_meanwhile(ticket, rule):
+        matched = matches(ticket, rule)
+        if change == "closed":
+            row.update(status="closed")
+        elif change == "deleted":
+            row.delete()
+        else:
+            row.update(sla_resolution_breached=False)
+        return matched
+
+    with patch.object(EscalationService, "_matches_conditions", changed_meanwhile):
+        assert EscalationService.evaluate_all() == 0
+    assert row.values_list("status", "priority").first() in (None, ("closed", "low"), (ticket.status, "low"))
+    assert row.exists() is (change != "deleted")
+
+
 def test_the_escalation_activity_lists_only_the_applied_actions(agent, customer):
     there = DepartmentFactory(name="There", slug="there")
     for user, department_id, names in (
         (customer, 987654, {"set_priority"}),
         (agent, there.pk, {"set_priority", "assign_to_id", "department_id"}),
     ):
-        ticket = TicketFactory(department=None, assigned_to=None, priority="low")
+        ticket = TicketFactory(department=None, assigned_to=None, priority="low", sla_resolution_breached=True)
         rule = EscalationRuleFactory(
             actions={"set_priority": "urgent", "assign_to_id": user.pk, "department_id": department_id}
         )
