@@ -18,6 +18,7 @@ All notable changes to this project will be documented in this file.
 - The OAuth callback, the widget ticket lookup and the Mailgun and Postmark webhooks refuse a state, reference, signature or token with accented or other non-ASCII characters. They answered 500.
 - Amazon SES events for newsletters are matched to their delivery. SES reports its own message id, so opens, clicks, bounces and complaints were ignored.
 - A workflow that moves a ticket to a department that no longer exists still runs its other actions.
+- The preview of a workflow shows a move or an assignment that would be refused as not executed.
 - A mail that SendGrid drops because of its content or the account no longer suppresses the address. Only drops because of the address do.
 - A SendGrid bounce of type `bounce` suppresses the address, and a temporary block (`blocked`) no longer does. They were the wrong way round.
 - Marking mentions read with a body that is not a list of ids gets a 422, and the mention search takes 10 for a `limit` that is not a number. Both answered 500.
