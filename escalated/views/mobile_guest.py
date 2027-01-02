@@ -271,7 +271,7 @@ def tickets(request):
                 "description": description,
                 "priority": priority,
                 "channel": "web",
-                "department": department,
+                "department_id": department.pk if department else None,
                 "contact": contact,
             }
         )

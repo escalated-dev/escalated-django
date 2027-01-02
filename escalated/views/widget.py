@@ -10,6 +10,7 @@ import hmac
 import time
 
 from django.core.cache import cache
+from django.db import router
 from django.db.models import Q
 from django.http import Http404, HttpResponse, JsonResponse
 from django.utils.http import parse_etags
@@ -122,7 +123,9 @@ def active_department(value):
         department_id = int(value)
     except (TypeError, ValueError, OverflowError):
         return invalid
-    department = Department.objects.filter(pk=department_id, is_active=True).first()
+    # From the write database: the ticket is created there, and cannot refer to a replica's row.
+    departments = Department.objects.using(router.db_for_write(Department))
+    department = departments.filter(pk=department_id, is_active=True).first()
     return (department, None) if department else invalid
 
 
