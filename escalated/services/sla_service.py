@@ -9,6 +9,7 @@ from escalated.conf import get_setting
 from escalated.models import SlaPolicy, Ticket
 from escalated.signals import sla_breached, sla_warning
 from escalated.support.import_context import ImportContext
+from escalated.ticket_access import link
 
 logger = logging.getLogger("escalated")
 
@@ -55,7 +56,7 @@ class SlaService:
             return
         policy = SlaService.select_policy(ticket)
         if policy:
-            ticket.sla_policy = policy
+            link(ticket, "sla_policy", policy)
             SlaService.apply_sla_deadlines(ticket)
             ticket.save(update_fields=["sla_policy", "first_response_due_at", "resolution_due_at", "updated_at"])
 
