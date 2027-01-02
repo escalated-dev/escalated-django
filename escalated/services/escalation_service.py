@@ -122,7 +122,7 @@ class EscalationService:
                 return False
 
         if "unassigned_only" in conditions and conditions["unassigned_only"]:
-            if ticket.assigned_to is not None:
+            if ticket.assigned_to_id is not None:
                 return False
 
         return True
@@ -180,9 +180,10 @@ class EscalationService:
                 applied.append("escalate")
                 pending_signals.append((ticket_escalated, {"reason": f"Escalation rule: {rule.name}"}))
 
+        # A replica may not have a new department yet.
+        departments = Department.objects.using(router.db_for_write(Department))
         department = None
         if "department_id" in actions:
-            departments = Department.objects.using(router.db_for_write(Department))
             department = departments.filter(pk=actions["department_id"]).first()
             if department is None:
                 logger.warning(
@@ -207,7 +208,7 @@ class EscalationService:
 
         # Change department
         if department is not None and ticket.department_id != department.pk:
-            old_department = ticket.department
+            old_department = departments.filter(pk=ticket.department_id).first()
             ticket.department = department
             applied.append("department_id")
             pending_signals.append(
