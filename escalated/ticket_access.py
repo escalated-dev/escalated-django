@@ -297,7 +297,7 @@ def assignable_user(value, ticket, department_id=None):
 
     from escalated.user_keys import user_pk
 
-    users = get_user_model().objects.using(router.db_for_write(get_user_model()))
+    users = get_user_model()._default_manager.using(router.db_for_write(get_user_model()))
     user = users.filter(pk=user_pk(value)).first()
     if user is None:
         raise ValidationError("The user to assign the ticket to was not found.")

@@ -635,3 +635,9 @@ def test_an_assignee_is_checked_against_the_primary_database(settings, agent, mo
     if not moves:
         assign_stored(ticket, agent.pk)
         assert ticket.assigned_to == agent
+
+
+def test_an_assignee_is_found_when_the_user_model_names_its_manager_differently(agent):
+    ticket = TicketFactory(assigned_to=None)
+    with patch.object(type(agent), "objects", None):
+        assert assignable_user(agent.pk, ticket) == agent
