@@ -8,6 +8,7 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.urls import reverse
+from django.utils.functional import SimpleLazyObject
 
 from escalated.access import required_for
 from escalated.models import (
@@ -648,10 +649,13 @@ def test_staff_who_left_are_refused_while_a_replica_still_has_them(agent):
     ticket = TicketFactory(assigned_to=None)
     stale = type(agent).objects.get(pk=agent.pk)
     stale._state.db = "replica"
+    signed_in = SimpleLazyObject(lambda: stale)  # As request.user is.
     ensure_assignable(stale, ticket)
+    ensure_assignable(signed_in, ticket)
     type(agent).objects.filter(pk=agent.pk).update(is_active=False)
-    with pytest.raises(ValidationError):
-        ensure_assignable(stale, ticket)
+    for user in (stale, signed_in):
+        with pytest.raises(ValidationError):
+            ensure_assignable(user, ticket)
 
 
 def test_an_assignment_keeps_a_department_change_the_loaded_ticket_does_not_know(agent):
