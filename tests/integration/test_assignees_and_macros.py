@@ -447,6 +447,21 @@ def test_a_workflow_checks_the_assignee_where_the_ticket_is_when_the_assignment_
         assert (ticket.department, ticket.assigned_to) == (elsewhere, assignee)
 
 
+@pytest.mark.parametrize("department_id", [987654, True, "nowhere"])
+def test_a_workflow_goes_on_after_a_department_that_cannot_be_used(agent, department_id):
+    ticket = TicketFactory(department=None, assigned_to=None)
+    actions = [
+        {"type": "set_department", "value": department_id},
+        {"type": "assign_agent", "value": agent.pk},
+        {"type": "change_priority", "value": "urgent"},
+    ]
+    executed = WorkflowEngine()._execute_actions(SimpleNamespace(actions=actions), ticket, {})
+    assert [row["result"] for row in executed] == ["failed", "executed", "executed"]
+    assert ticket.department_id is None
+    ticket.refresh_from_db()
+    assert (ticket.department_id, ticket.assigned_to, ticket.priority) == (None, agent, "urgent")
+
+
 def test_a_workflow_runs_its_actions_in_their_stored_order(settings, agent):
     settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
     first, last = DepartmentFactory(name="First", slug="first"), DepartmentFactory(name="Last", slug="last")
