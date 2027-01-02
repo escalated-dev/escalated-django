@@ -1,6 +1,8 @@
 """Fields of the wrong type or size on public and customer routes are refused, never a server error."""
 
 import json
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from django.contrib.contenttypes.models import ContentType
@@ -129,6 +131,16 @@ def test_an_unknown_knowledge_base_category_shows_no_articles(client, customer, 
     response = client.get(reverse("escalated:customer_kb_index"), {"category": category}, headers={"X-Inertia": "true"})
     assert response.status_code == 200
     assert response.json()["props"]["articles"]["data"] == []
+
+
+def test_the_cloud_checks_the_department_of_its_own_tickets(client, settings):
+    settings.ESCALATED = {**settings.ESCALATED, "MODE": "cloud"}
+    client.force_login(UserFactory(username="cloudy"))
+    data = {"subject": "S", "description": "D", "department_id": "987654"}
+    with patch("escalated.views.customer.TicketService") as service:
+        service.return_value.create.return_value = SimpleNamespace(pk=1, reference="ESC-1")
+        client.post(reverse("escalated:customer_ticket_store"), data)
+    assert service.return_value.create.call_args.args[1]["department_id"] == "987654"
 
 
 def test_a_knowledge_base_category_may_have_any_key(client, customer):

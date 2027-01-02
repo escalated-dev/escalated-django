@@ -90,9 +90,12 @@ def ticket_store(request):
         errors["description"] = _("Description is required.")
     for field, message in ticket_field_errors(subject=data["subject"], priority=data["priority"]).items():
         errors[field] = _(message)
-    department, department_error = active_department(data["department_id"])
-    if department_error:
-        errors["department_id"] = _(department_error)
+    # In cloud mode the department is one of the cloud's, and the cloud checks it.
+    if get_setting("MODE") != "cloud":
+        department, department_error = active_department(data["department_id"])
+        data["department_id"] = department.pk if department else None
+        if department_error:
+            errors["department_id"] = _(department_error)
 
     if errors:
         return render_page(
@@ -107,7 +110,6 @@ def ticket_store(request):
             },
         )
 
-    data["department_id"] = department.pk if department else None
     ticket = service.create(request.user, data)
 
     # Handle file attachments
