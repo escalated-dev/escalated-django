@@ -10,7 +10,7 @@ from django.utils.text import slugify
 from escalated.event_names import aliases_of, canonical_event
 from escalated.outbound_security import post_webhook
 from escalated.request_data import row_id
-from escalated.ticket_access import assign_stored, assignable_user, take_back_stored
+from escalated.ticket_access import assign_stored, assignable_user
 from escalated.user_keys import user_pk
 
 logger = logging.getLogger("escalated")
@@ -59,10 +59,9 @@ class WorkflowEngine:
 
     def dry_run(self, workflow, ticket):
         matched = self.evaluate_conditions(workflow.conditions, ticket)
-        actions = workflow.actions or []
         actions_preview = []
         moved_to = None
-        for done, action in enumerate(actions, 1):
+        for action in workflow.actions or []:
             applicable = True
             if action.get("type") == "set_department":
                 department_id = self._department_id(action.get("value"))
@@ -70,7 +69,7 @@ class WorkflowEngine:
                 moved_to = department_id or moved_to
             elif action.get("type") == "assign_agent" and action.get("value") is not None:
                 try:
-                    assignable_user(action["value"], ticket, self._next_department_id(actions[done:]) or moved_to)
+                    assignable_user(action["value"], ticket, moved_to)
                 except ValidationError:
                     applicable = False
             actions_preview.append(
@@ -89,23 +88,7 @@ class WorkflowEngine:
         processed = 0
         for delayed in DelayedAction.pending().order_by("execute_at", "pk"):
             try:
-                # What the same "delay" ran before this action, and still has to run after it.
-                # Actions queued by earlier releases have slightly different times.
-                second = timezone.timedelta(seconds=1)
-                batch = (
-                    DelayedAction.objects.filter(
-                        workflow_id=delayed.workflow_id,
-                        ticket_id=delayed.ticket_id,
-                        execute_at__range=(delayed.execute_at - second, delayed.execute_at + second),
-                    )
-                    .order_by("pk")
-                    .values_list("action_data", flat=True)
-                )
-                later = batch.filter(executed=False, pk__gt=delayed.pk)
-                result = self._execute_single_action(delayed.action_data, delayed.ticket, delayed.workflow, later)
-                if self._is_failed_move(delayed.action_data, result):
-                    earlier = list(batch.filter(executed=True, pk__lt=delayed.pk))
-                    self._take_back_assignment(delayed.ticket, earlier, later)
+                self._execute_single_action(delayed.action_data, delayed.ticket, delayed.workflow)
                 delayed.executed = True
                 delayed.save()
                 processed += 1
@@ -212,49 +195,10 @@ class WorkflowEngine:
 
     def _execute_actions(self, workflow, ticket, context):
         executed = []
-        actions = workflow.actions or []
-        for done, action in enumerate(actions, 1):
-            result = self._execute_single_action(action, ticket, workflow, actions[done:])
+        for action in workflow.actions or []:
+            result = self._execute_single_action(action, ticket, workflow)
             executed.append({"type": action.get("type"), "result": result})
-            if self._is_failed_move(action, result):
-                taken_back = self._take_back_assignment(ticket, actions[: done - 1], actions[done:])
-                if taken_back is not None:
-                    executed[taken_back]["result"] = "failed"
         return executed
-
-    def _is_failed_move(self, action, result):
-        return action.get("type") == "set_department" and result == "failed"
-
-    def _take_back_assignment(self, ticket, earlier, later):
-        """
-        The last assignment may have been checked against the department of a
-        move that then failed. Unassigns the ticket if that user may not have
-        it where it is, or where the next move takes it, and returns the
-        action's index.
-        """
-        assignments = [index for index, action in enumerate(earlier) if action.get("type") == "assign_agent"]
-        value = earlier[assignments[-1]].get("value") if assignments else None
-        if value is None or not take_back_stored(ticket, value, self._next_department_id(later)):
-            return None
-        logger.warning(
-            f"Workflow action assign_agent failed: user {value} cannot have this ticket without the move after it"
-        )
-        return assignments[-1]
-
-    def _next_department_id(self, actions):
-        """
-        Where the next of these actions that can move the ticket moves it to.
-        An assignee has to see the ticket there, unless the next assignment or
-        unassignment comes first.
-        """
-        for action in actions:
-            if action.get("type") == "assign_agent":
-                return None
-            if action.get("type") == "set_department":
-                department_id = self._department_id(action.get("value"))
-                if department_id:
-                    return department_id
-        return None
 
     def _department_id(self, value):
         """The id of the department a ``set_department`` action names, or ``None`` when there is no such department."""
@@ -264,7 +208,7 @@ class WorkflowEngine:
         departments = Department.objects.using(router.db_for_write(Department))
         return departments.filter(pk=row_id(value)).values_list("pk", flat=True).first()
 
-    def _execute_single_action(self, action, ticket, workflow, later=()):
+    def _execute_single_action(self, action, ticket, workflow):
         from escalated.models import Reply, Tag
 
         action_type = action.get("type", "")
@@ -275,7 +219,7 @@ class WorkflowEngine:
                 ticket.status = value
                 ticket.save(update_fields=["status", "updated_at"])
             elif action_type == "assign_agent":
-                assign_stored(ticket, value, self._next_department_id(later))
+                assign_stored(ticket, value)
             elif action_type == "change_priority":
                 ticket.priority = value
                 ticket.save(update_fields=["priority", "updated_at"])
@@ -333,14 +277,13 @@ class WorkflowEngine:
     def _handle_delay(self, action, ticket, workflow):
         from escalated.workflow_models import DelayedAction
 
-        # One moment for all of them: it tells which actions belong together.
-        execute_at = timezone.now() + timezone.timedelta(minutes=int(action.get("value", 0)))
+        delay_minutes = int(action.get("value", 0))
         for remaining in action.get("remaining_actions", []):
             DelayedAction.objects.create(
                 workflow=workflow,
                 ticket=ticket,
                 action_data=remaining,
-                execute_at=execute_at,
+                execute_at=timezone.now() + timezone.timedelta(minutes=delay_minutes),
             )
 
     def _send_webhook(self, action, ticket):
