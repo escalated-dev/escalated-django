@@ -106,7 +106,8 @@ def ses(request):
         message = body
     token = _ses_token(_object(message.get("mail")))
     tracker = NewsletterTracker()
-    event_type = str(message.get("eventType", ""))
+    # Event publishing sends eventType, the feedback of an identity notificationType.
+    event_type = message.get("eventType") or message.get("notificationType")
     if event_type == "Open":
         tracker.record_open(token)
     elif event_type == "Click":
