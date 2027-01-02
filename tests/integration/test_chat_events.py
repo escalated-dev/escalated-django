@@ -15,6 +15,7 @@ from django.test import Client, override_settings
 from escalated.chat_tokens import hash_token
 from escalated.models import ChatSession, WebhookDelivery
 from escalated.serializers import WebhookSerializer
+from escalated.services.chat_routing_service import ChatRoutingService
 from escalated.workflow_models import Workflow, WorkflowLog
 from tests.factories import DepartmentFactory, UserFactory, WebhookFactory
 from tests.guest_proof import proven
@@ -307,3 +308,11 @@ def test_a_transfer_needs_a_known_target(client):
     session.refresh_from_db()
     assert session.agent_id == agent.pk
     assert session.status == ChatSession.Status.ACTIVE
+
+
+def test_a_chat_waits_when_the_agent_found_for_it_may_not_have_it(client):
+    department = DepartmentFactory()
+    former = UserFactory(username="chat_former")
+    with patch.object(ChatRoutingService, "find_available_agent", return_value=former):
+        _, session = _start(client, department)
+    assert (session.status, session.agent_id) == (ChatSession.Status.WAITING, None)
