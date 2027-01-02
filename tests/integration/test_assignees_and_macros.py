@@ -462,6 +462,21 @@ def test_a_workflow_goes_on_after_a_department_that_cannot_be_used(agent, depart
     assert (ticket.department_id, ticket.assigned_to, ticket.priority) == (None, agent, "urgent")
 
 
+def test_the_escalation_activity_lists_only_the_applied_actions(agent, customer):
+    there = DepartmentFactory(name="There", slug="there")
+    for user, department_id, names in (
+        (customer, 987654, {"set_priority"}),
+        (agent, there.pk, {"set_priority", "assign_to_id", "department_id"}),
+    ):
+        ticket = TicketFactory(department=None, assigned_to=None, priority="low")
+        rule = EscalationRuleFactory(
+            actions={"set_priority": "urgent", "assign_to_id": user.pk, "department_id": department_id}
+        )
+        EscalationService._execute_actions(ticket, rule)
+        activity = ticket.activities.get(type="escalated")
+        assert activity.properties["actions"] == {name: rule.actions[name] for name in names}
+
+
 def test_a_preview_shows_the_actions_a_workflow_would_refuse(settings, agent):
     settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
     here, there = DepartmentFactory(name="Here", slug="here"), DepartmentFactory(name="There", slug="there")
