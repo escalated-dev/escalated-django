@@ -16,6 +16,7 @@ from datetime import timedelta
 from functools import wraps
 
 from django.core.cache import cache
+from django.db import router
 from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
@@ -200,7 +201,8 @@ def _start(request):
     if agent:
         with contextlib.suppress(ChatNotWaiting):  # An agent accepted it meanwhile.
             session_service.assign_agent(session, agent)
-        session.refresh_from_db()
+        # From the write database: a replica may not have the chat yet. Only these fields, to keep the loaded ticket.
+        session.refresh_from_db(using=router.db_for_write(ChatSession), fields=["agent", "status"])
 
     return ticket, session, None
 
