@@ -90,9 +90,13 @@ class WorkflowEngine:
         for delayed in DelayedAction.pending().order_by("execute_at", "pk"):
             try:
                 # What the same "delay" ran before this action, and still has to run after it.
+                # Actions queued by earlier releases have slightly different times.
+                second = timezone.timedelta(seconds=1)
                 batch = (
                     DelayedAction.objects.filter(
-                        workflow_id=delayed.workflow_id, ticket_id=delayed.ticket_id, execute_at=delayed.execute_at
+                        workflow_id=delayed.workflow_id,
+                        ticket_id=delayed.ticket_id,
+                        execute_at__range=(delayed.execute_at - second, delayed.execute_at + second),
                     )
                     .order_by("pk")
                     .values_list("action_data", flat=True)
