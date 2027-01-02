@@ -87,9 +87,19 @@ class WorkflowEngine:
         from escalated.workflow_models import DelayedAction
 
         processed = 0
-        for delayed in DelayedAction.pending():
+        for delayed in DelayedAction.pending().order_by("execute_at", "pk"):
             try:
-                self._execute_single_action(delayed.action_data, delayed.ticket, delayed.workflow)
+                # What the same "delay" still has to run after this action.
+                later = DelayedAction.objects.filter(
+                    workflow_id=delayed.workflow_id,
+                    ticket_id=delayed.ticket_id,
+                    execute_at=delayed.execute_at,
+                    executed=False,
+                    pk__gt=delayed.pk,
+                ).order_by("pk")
+                self._execute_single_action(
+                    delayed.action_data, delayed.ticket, delayed.workflow, later.values_list("action_data", flat=True)
+                )
                 delayed.executed = True
                 delayed.save()
                 processed += 1
@@ -289,13 +299,14 @@ class WorkflowEngine:
     def _handle_delay(self, action, ticket, workflow):
         from escalated.workflow_models import DelayedAction
 
-        delay_minutes = int(action.get("value", 0))
+        # One moment for all of them: it tells which actions belong together.
+        execute_at = timezone.now() + timezone.timedelta(minutes=int(action.get("value", 0)))
         for remaining in action.get("remaining_actions", []):
             DelayedAction.objects.create(
                 workflow=workflow,
                 ticket=ticket,
                 action_data=remaining,
-                execute_at=timezone.now() + timezone.timedelta(minutes=delay_minutes),
+                execute_at=execute_at,
             )
 
     def _send_webhook(self, action, ticket):

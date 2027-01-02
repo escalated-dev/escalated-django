@@ -30,6 +30,7 @@ from escalated.services.escalation_service import EscalationService
 from escalated.services.macro_service import MacroService
 from escalated.services.workflow_engine import WorkflowEngine
 from escalated.ticket_access import assignable_user, ticket_access
+from escalated.workflow_models import Workflow
 from tests.factories import DepartmentFactory, EscalationRuleFactory, TicketFactory, UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -460,6 +461,23 @@ def test_a_workflow_goes_on_after_a_department_that_cannot_be_used(agent, depart
     assert ticket.department_id is None
     ticket.refresh_from_db()
     assert (ticket.department_id, ticket.assigned_to, ticket.priority) == (None, agent, "urgent")
+
+
+def test_a_delayed_assignment_is_checked_where_a_later_delayed_action_moves_the_ticket(settings, agent):
+    settings.ESCALATED = {**settings.ESCALATED, "VISIBILITY": "department"}
+    here, there = DepartmentFactory(name="Here", slug="here"), DepartmentFactory(name="There", slug="there")
+    target = UserFactory(username="target")
+    here.agents.add(agent)
+    there.agents.add(target)
+    workflow = Workflow.objects.create(name="W", trigger_event="ticket.updated", conditions={}, actions=[])
+    for user, assignee in ((agent, None), (target, target)):
+        ticket = TicketFactory(department=here, assigned_to=None)
+        remaining = [{"type": "assign_agent", "value": user.pk}, {"type": "set_department", "value": there.pk}]
+        workflow.actions = [{"type": "delay", "value": 0, "remaining_actions": remaining}]
+        WorkflowEngine()._execute_actions(workflow, ticket, {})
+        assert WorkflowEngine().process_delayed_actions() == 2
+        ticket.refresh_from_db()
+        assert (ticket.department, ticket.assigned_to) == (there, assignee)
 
 
 def test_the_escalation_activity_lists_only_the_applied_actions(agent, customer):
