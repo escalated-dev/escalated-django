@@ -29,7 +29,7 @@ from escalated.services.chat_session_service import ChatChanged, ChatNotWaiting,
 from escalated.services.escalation_service import EscalationService
 from escalated.services.macro_service import MacroService
 from escalated.services.workflow_engine import WorkflowEngine
-from escalated.ticket_access import assignable_user, ticket_access
+from escalated.ticket_access import assign_stored, assignable_user, ticket_access
 from escalated.workflow_models import Workflow
 from tests.factories import DepartmentFactory, EscalationRuleFactory, TicketFactory, UserFactory
 
@@ -461,6 +461,32 @@ def test_a_workflow_goes_on_after_a_department_that_cannot_be_used(agent, depart
     assert ticket.department_id is None
     ticket.refresh_from_db()
     assert (ticket.department_id, ticket.assigned_to, ticket.priority) == (None, agent, "urgent")
+
+
+def test_a_stored_assignment_keeps_unsaved_changes_of_the_caller(agent):
+    ticket = TicketFactory(subject="Old", assigned_to=None)
+    ticket.subject = "Edited"
+    assign_stored(ticket, agent.pk)
+    assert (ticket.subject, ticket.assigned_to) == ("Edited", agent)
+
+
+@pytest.mark.parametrize("assigns", [False, True])
+def test_a_workflow_keeps_a_move_made_since_the_ticket_was_loaded(agent, customer, assigns):
+    there = DepartmentFactory(name="There", slug="there")
+    ticket = TicketFactory(department=None, assigned_to=None, status="open")
+    Ticket.objects.filter(pk=ticket.pk).update(department=there)
+    actions = [
+        {"type": "change_priority", "value": "urgent"},
+        {"type": "change_status", "value": "in_progress"},
+        {"type": "set_type", "value": "problem"},
+    ]
+    if assigns:  # Refused: not staff.
+        actions.insert(0, {"type": "assign_agent", "value": customer.pk})
+    WorkflowEngine()._execute_actions(SimpleNamespace(actions=actions), ticket, {})
+    assert ticket.department_id == (there.pk if assigns else None)
+    ticket.refresh_from_db()
+    assert (ticket.department, ticket.assigned_to) == (there, None)
+    assert (ticket.priority, ticket.status, ticket.ticket_type) == ("urgent", "in_progress", "problem")
 
 
 def test_a_delayed_assignment_is_checked_where_a_later_delayed_action_moves_the_ticket(settings, agent):
