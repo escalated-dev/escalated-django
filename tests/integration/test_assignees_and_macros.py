@@ -28,8 +28,9 @@ from escalated.services.chat_routing_service import ChatRoutingService
 from escalated.services.chat_session_service import ChatChanged, ChatNotWaiting, ChatSessionService
 from escalated.services.escalation_service import EscalationService
 from escalated.services.macro_service import MacroService
+from escalated.services.ticket_service import TicketService
 from escalated.services.workflow_engine import WorkflowEngine
-from escalated.ticket_access import assign_stored, assignable_user, ticket_access
+from escalated.ticket_access import assign_stored, assignable_user, ensure_assignable, ticket_access
 from escalated.workflow_models import Workflow
 from tests.factories import DepartmentFactory, EscalationRuleFactory, TicketFactory, UserFactory
 
@@ -641,3 +642,22 @@ def test_an_assignee_is_found_when_the_user_model_names_its_manager_differently(
     ticket = TicketFactory(assigned_to=None)
     with patch.object(type(agent), "objects", None):
         assert assignable_user(agent.pk, ticket) == agent
+
+
+def test_staff_who_left_are_refused_while_a_replica_still_has_them(agent):
+    ticket = TicketFactory(assigned_to=None)
+    stale = type(agent).objects.get(pk=agent.pk)
+    stale._state.db = "replica"
+    ensure_assignable(stale, ticket)
+    type(agent).objects.filter(pk=agent.pk).update(is_active=False)
+    with pytest.raises(ValidationError):
+        ensure_assignable(stale, ticket)
+
+
+def test_an_assignment_keeps_a_department_change_the_loaded_ticket_does_not_know(agent):
+    ticket = TicketFactory(department=DepartmentFactory(name="Here", slug="here"), assigned_to=None, status="open")
+    there = DepartmentFactory(name="There", slug="there")
+    Ticket.objects.filter(pk=ticket.pk).update(department=there)
+    TicketService().assign(ticket, agent, agent)
+    stored = Ticket.objects.get(pk=ticket.pk)
+    assert (stored.department, stored.assigned_to, stored.status) == (there, agent, "in_progress")
