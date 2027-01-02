@@ -282,7 +282,10 @@ def ensure_assignable(agent, ticket, department_id=None):
 
     # A replica may not have the ticket, its latest department or a new agent yet.
     primary = router.db_for_write(Ticket, instance=ticket)
-    staff = is_active_staff(agent, using=router.db_for_write(Department))
+    users = router.db_for_write(type(agent))
+    if agent._state.db != users:  # Nor know that the agent has left.
+        agent = type(agent)._default_manager.using(users).filter(pk=agent.pk).first()
+    staff = agent is not None and is_active_staff(agent, using=router.db_for_write(Department))
     if not staff or not allows_ticket(agent, ticket, department_id, using=primary):
         raise ValidationError("That user cannot be assigned this ticket.")
 
